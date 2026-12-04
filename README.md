@@ -62,12 +62,12 @@
 - **React-Like Declarative UI (Flet 1.1.4)** — The entire app is built on Flet's new functional component model (`@ft.component`, `@ft.observable`, `use_state`, `use_effect`): state mutations trigger surgical re-renders instead of full-page repaints.
 - **Colab Shell-Branded Design System** — Adaptive light and dark themes styled to the Google Colab branding palette; terminal, cards, and glass surfaces all follow the active mode automatically.
 - **Interactive TTY Terminal Emulation** — Dedicated PTY terminal engine connecting directly to Colab WebSocket endpoints (`/api/terminals`), with inline theme cycling, one-tap reconnect, and zoom.
-- **App-Storage State & Keyring Sign-In** — Session state, history and logs live in the app's storage directory, and the OAuth token uses the same keyring entry as the Colab CLI on desktop (a private file store on Android).
+- **App-Storage State & Keyring Sign-In** — Session state, history and logs live in the app's storage directory, the OAuth token uses the same keyring entry as the Colab CLI on desktop when an OS keyring is available (a private file store on Android or headless Linux), and activity logs redact credentials.
 - **Native OS File Picker & Zip-and-Download** — Save files anywhere on your OS/Android device without permission headaches, and archive entire cloud folders on the fly. Rendered figures get the same treatment: tap a chart to pan/zoom, then Download it through the system save dialog.
-- **SSH Access & Fresh-VM Runs** — copy the real `colab ssh` commands for a computer or IDE, run one command from inside the app, and run a script on a fresh VM that is released (or kept) afterwards.
+- **SSH Access & Fresh-VM Runs** — copy the real `colab ssh` commands for this computer/IDE (they read the app's session state), run one command from inside the app, and run a script on a fresh VM that is released (or kept) afterwards.
 - **Dynamic Onboarding Guide** — 3-step walk-through onboarding introducing features with gesture-swipe controls.
-- **Non-Blocking Execution** — Asynchronous connection wrappers ensuring the Flet UI stays fully responsive during long remote computations.
-- **Tested & Ruff-Compliant** — pytest suite for the shortcut engine and notebook model; clean, formatted, strictly linted codebase.
+- **Non-Blocking Execution** — Asynchronous connection wrappers ensuring the Flet UI stays fully responsive during long remote computations, with Stop for notebook cells and scripts.
+- **Tested & Ruff-Compliant** — the full pytest suite, compilation, and Ruff gates run in CI before any release; clean, formatted, strictly linted codebase.
 
 ---
 

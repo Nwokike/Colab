@@ -3,18 +3,33 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from types import SimpleNamespace
+
+import pytest
 
 from services.fresh_vm import run_on_fresh_vm
 
 
 class FakeColab:
-    def __init__(self, fail: bool = False):
+    def __init__(
+        self,
+        fail: bool = False,
+        fail_new: bool = False,
+        cancel_on_new: bool = False,
+    ):
         self.calls = []
         self.fail = fail
+        self.fail_new = fail_new
+        self.cancel_on_new = cancel_on_new
+        self._cancel_event = threading.Event()
 
     async def new_session(self, **kwargs):
         self.calls.append(("new", kwargs))
+        if self.cancel_on_new:
+            self._cancel_event.set()
+        if self.fail_new:
+            raise RuntimeError("provision boom")
         return {"name": kwargs["name"]}
 
     async def exec_code(self, code, name, **kwargs):
@@ -76,8 +91,6 @@ def test_keep_leaves_the_vm_running():
 
 
 def test_a_failed_script_still_stops_the_vm():
-    import pytest
-
     colab = FakeColab(fail=True)
 
     with pytest.raises(RuntimeError):
@@ -88,6 +101,49 @@ def test_a_failed_script_still_stops_the_vm():
         )
 
     assert [call[0] for call in colab.calls] == ["new", "exec", "stop"]
+
+
+def test_stop_during_provisioning_skips_the_script_and_stops_the_vm():
+    colab = FakeColab(cancel_on_new=True)
+
+    with pytest.raises(RuntimeError, match="cancelled"):
+        asyncio.run(
+            run_on_fresh_vm(
+                colab, _state(), "print(1)", keep=False, on_output=lambda _o: None
+            )
+        )
+
+    assert [call[0] for call in colab.calls] == ["new", "stop"]
+    assert colab.calls[-1][2]["reason"] == "fresh_vm_run"
+    assert not colab._cancel_event.is_set()
+
+
+def test_a_provisioning_failure_attempts_cleanup():
+    colab = FakeColab(fail_new=True)
+
+    with pytest.raises(RuntimeError, match="provision boom"):
+        asyncio.run(
+            run_on_fresh_vm(
+                colab, _state(), "print(1)", keep=False, on_output=lambda _o: None
+            )
+        )
+
+    assert [call[0] for call in colab.calls] == ["new", "stop"]
+    assert colab.calls[-1][2]["reason"] == "fresh_vm_provision_failed"
+
+
+def test_a_stop_during_a_failed_provision_does_not_leak_into_the_next_run():
+    colab = FakeColab(fail_new=True, cancel_on_new=True)
+
+    with pytest.raises(RuntimeError, match="provision boom"):
+        asyncio.run(
+            run_on_fresh_vm(
+                colab, _state(), "print(1)", keep=False, on_output=lambda _o: None
+            )
+        )
+
+    assert not colab._cancel_event.is_set()
+    assert [call[0] for call in colab.calls] == ["new", "stop"]
 
 
 def test_a_raising_created_callback_still_stops_the_vm():

@@ -165,19 +165,21 @@ def _call_keyring(method: str, *args):
 
     A delete of a missing entry raises ``PasswordDeleteError`` — that is a
     normal signed-out state, NOT a broken backend; downgrading to the file
-    keyring there silently moved later tokens to plaintext.
+    keyring there silently moved later tokens to plaintext. A locked keyring
+    (``KeyringLocked``) is a security state, not a broken backend: it must not
+    downgrade either, or the next write lands in a plaintext file.
     """
-    from keyring.errors import PasswordDeleteError
+    from keyring.errors import KeyringLocked, PasswordDeleteError
 
     def _do():
         return getattr(_keyring(), method)(*args)
 
     try:
         return _run_with_timeout(_do)
-    except (PasswordDeleteError, TimeoutError):
-        # A missing entry is a normal signed-out state; a timeout means the
-        # keyring is locked/slow, not broken. Neither may silently move the
-        # token to the plaintext file store.
+    except (KeyringLocked, PasswordDeleteError, TimeoutError):
+        # A missing entry is a normal signed-out state; a locked or slow
+        # keyring is a security state, not a broken backend. None may silently
+        # move the token to the plaintext file store.
         raise
     except Exception:
         from core.storage_patch import _use_file_keyring, resolve_storage_dir

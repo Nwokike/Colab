@@ -247,13 +247,15 @@ def build_tools(session_name: str, services, state, ask_confirm=None) -> list:
             out = "".join(chunks).strip()
             # The model cannot see pixels; a word marker is how it knows a
             # figure exists and that the user is looking at it in the chat.
-            if _cell_has_plot(outputs):
-                out = f"{out}\n[plot]".strip() if out else "[plot]"
-            # Attach outputs to the result for rich rendering in chat
+            # Append AFTER clipping — otherwise a >TOOL_OUTPUT_CAP output cuts
+            # the marker off with the tail it is describing.
             import json
-            result = _clip(out) if out else "(no output)"
-            if outputs:
-                result = json.dumps({"text": result, "outputs": outputs})
+
+            text = _clip(out) if out else "(no output)"
+            if _cell_has_plot(outputs):
+                text = f"{text}\n[plot]"
+            # Attach outputs to the result for rich rendering in chat
+            result = json.dumps({"text": text, "outputs": outputs}) if outputs else text
             return result
         except Exception as ex:
             logger.warning("AI tool _exec failed: %s", ex)
@@ -378,6 +380,7 @@ def build_tools(session_name: str, services, state, ask_confirm=None) -> list:
             if not cells:
                 return "(notebook is empty)"
             parts = []
+            has_plot = False
             for index, cell in enumerate(cells, start=1):
                 head = (
                     f"[cell {index}] ({cell.get('type', 'code')})\n"
@@ -389,8 +392,14 @@ def build_tools(session_name: str, services, state, ask_confirm=None) -> list:
                     head += f"\n--- output ---\n{rendered}"
                 if _cell_has_plot(outputs):
                     head += "\n[plot]"
+                    has_plot = True
                 parts.append(head)
-            return _clip("\n\n".join(parts))
+            text = _clip("\n\n".join(parts))
+            # A clipped tail can drop the last cell's marker; keep one summary
+            # marker so the model still knows a figure exists.
+            if has_plot and "[plot]" not in text:
+                text = f"{text}\n[plot]"
+            return text
         except Exception as ex:
             logger.warning("AI tool read_notebook failed: %s", ex)
             return f"Could not read the notebook: {ex}"

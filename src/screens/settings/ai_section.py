@@ -1,4 +1,4 @@
-"""Assistant settings section — thinking depth, router, model, credits.
+"""Assistant settings section — router, model, credits.
 
 Built with the same section_header/glass_card idiom as every other settings
 section. Every row reads the live services through context so the numbers
@@ -19,8 +19,8 @@ logger = logging.getLogger("AssistantSettings")
 
 
 def _row(title: str, subtitle: str, trailing=None, icon=None) -> ft.Control:
-    # Every row carries an icon that says what the row IS — a brain for
-    # thinking, a memory chip for the model, a bolt for credits — so the
+    # Every row carries an icon that says what the row IS — the assistant
+    # sparkle, a memory chip for the model, a bolt for credits — so the
     # assistant card scans like every other settings card instead of one
     # repeated glyph. DDGS's card uses a distinct icon per row too
     # (sections_ai.py:149, 165, 197, 216).

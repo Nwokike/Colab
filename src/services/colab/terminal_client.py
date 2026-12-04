@@ -48,7 +48,9 @@ def create_terminal_ws_url(
             "X-Colab-Runtime-Proxy-Token": token,
         }
 
-        logger.info("Creating PTY terminal via POST %s", post_url)
+        # Never log post_url: it carries colab-runtime-proxy-token. The path is
+        # enough to diagnose the call, and the Activity Terminal is copyable.
+        logger.info("Creating PTY terminal via POST %s/api/terminals", base_url)
         resp = httpx.post(post_url, headers=headers, timeout=10)
         resp.raise_for_status()
 

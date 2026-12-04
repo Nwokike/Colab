@@ -214,7 +214,14 @@ def SessionScreen(session_name: str, mode: str, on_back) -> ft.Control:
                 session_name, state.auth_method
             )
         except Exception:
-            url = f"https://colab.research.google.com/drive/{session_name}"
+            # A CLI session name is not a Drive notebook id: the old
+            # drive/{name} fallback opened a 404. Say the URL could not be
+            # built instead of opening a wrong page.
+            logger.warning("Could not build the Colab URL for %s", session_name)
+            controller.show_snack(
+                "Could not build the Colab URL for this session.", is_error=True
+            )
+            return
         await ft.UrlLauncher().launch_url(url)
 
     def _sync_fab():

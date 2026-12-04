@@ -202,3 +202,142 @@ def test_file_backend_uses_app_storage(tmp_path, monkeypatch):
     storage_patch._use_file_keyring(str(tmp_path))
 
     assert captured["backend"].file_path == str(tmp_path / "keyring.cfg")
+
+
+def test_configure_keyring_skips_keyrings_alt_chainer_backends(
+    tmp_path, monkeypatch
+):
+    """keyrings.alt is an Android dependency; it must not win on desktop."""
+    from keyring.backends.chainer import ChainerBackend
+    from keyrings.alt.file import PlaintextKeyring
+
+    class FakeAltBackend:
+        pass
+
+    FakeAltBackend.__module__ = "keyrings.alt.google"
+    os_backend = object()
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/fake-bus")
+    monkeypatch.setattr("keyring.get_keyring", lambda: ChainerBackend())
+    monkeypatch.setattr(
+        ChainerBackend,
+        "backends",
+        [PlaintextKeyring(), FakeAltBackend(), os_backend],
+    )
+    selected = []
+    monkeypatch.setattr("keyring.set_keyring", selected.append)
+    monkeypatch.setattr(
+        "core.storage_patch._use_file_keyring",
+        lambda _dir: selected.append("file"),
+    )
+
+    storage_patch.configure_keyring(str(tmp_path))
+
+    assert selected == [os_backend]
+
+
+def test_configure_keyring_rejects_a_direct_keyrings_alt_backend(
+    tmp_path, monkeypatch
+):
+    """A configured PYTHON_KEYRING_BACKEND must not bypass the filter."""
+
+    class DirectAlt:
+        pass
+
+    DirectAlt.__module__ = "keyrings.alt.google"
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/fake-bus")
+    monkeypatch.setattr("keyring.get_keyring", lambda: DirectAlt())
+    fallback = []
+    monkeypatch.setattr(
+        "keyring.set_keyring",
+        lambda _backend: (_ for _ in ()).throw(
+            AssertionError("a keyrings.alt backend was selected")
+        ),
+    )
+    monkeypatch.setattr(
+        "core.storage_patch._use_file_keyring",
+        lambda directory: fallback.append(directory),
+    )
+
+    storage_patch.configure_keyring(str(tmp_path))
+
+    assert fallback == [str(tmp_path)]
+
+
+def test_keyring_locked_does_not_downgrade(monkeypatch):
+    """A dismissed unlock prompt is a security state, not a broken backend."""
+    from keyring.errors import KeyringLocked
+
+    fallback = []
+
+    class Locked:
+        def get_password(self, *_args):
+            raise KeyringLocked("locked")
+
+    monkeypatch.setattr(cli_state, "_keyring", lambda: Locked())
+    monkeypatch.setattr(
+        "core.storage_patch._use_file_keyring",
+        lambda storage_dir: fallback.append(storage_dir),
+    )
+
+    with pytest.raises(KeyringLocked):
+        cli_state.get_token_json()
+    assert fallback == []
+
+
+def _token(refresh: str = "r") -> str:
+    return json.dumps(
+        {
+            "token": "t",
+            "refresh_token": refresh,
+            "client_id": "id",
+            "client_secret": "secret",
+        }
+    )
+
+
+def test_migration_keeps_the_file_when_keyring_has_a_different_sign_in(
+    tmp_path, monkeypatch
+):
+    (tmp_path / "token.json").write_text(_token("app"))
+    written = []
+
+    monkeypatch.setattr("keyring.get_password", lambda *_a: _token("cli"))
+    monkeypatch.setattr(
+        "keyring.set_password", lambda *args: written.append(args)
+    )
+
+    storage_patch.migrate_legacy_token(str(tmp_path))
+
+    assert (tmp_path / "token.json").exists()
+    assert written == []
+
+
+def test_migration_removes_the_file_when_keyring_has_the_same_sign_in(
+    tmp_path, monkeypatch
+):
+    token = _token("same")
+    (tmp_path / "token.json").write_text(token)
+    written = []
+
+    monkeypatch.setattr("keyring.get_password", lambda *_a: token)
+    monkeypatch.setattr(
+        "keyring.set_password", lambda *args: written.append(args)
+    )
+
+    storage_patch.migrate_legacy_token(str(tmp_path))
+
+    assert not (tmp_path / "token.json").exists()
+    assert written == []
+
+
+def test_migration_timeout_keeps_the_file(tmp_path, monkeypatch):
+    (tmp_path / "token.json").write_text(_token())
+
+    def _timeout(*_args, **_kwargs):
+        raise TimeoutError("locked")
+
+    monkeypatch.setattr(cli_state, "_run_with_timeout", _timeout)
+
+    storage_patch.migrate_legacy_token(str(tmp_path))
+
+    assert (tmp_path / "token.json").exists()

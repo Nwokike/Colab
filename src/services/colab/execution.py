@@ -76,11 +76,14 @@ def _stream_interactive(
     stdin_hook: Callable | None,
     cancel_event,
 ) -> list[dict]:
-    """Idle-sliced kernel loop with stdin, cancellation and connection checks.
+    """Slice-polled kernel loop with stdin, cancellation and connection checks.
 
-    ``kernel_client.execute_interactive`` waits on an event a closed websocket
-    never sets, so a dropped socket or kernel restart blocked forever. This is
-    colab_cli 0.8.0's streaming pattern plus the stdin channel.
+    ``jupyter_kernel_client``'s ``execute_interactive`` waits on an event a
+    closed websocket does not set (and busy-polls once its deadline passes), so
+    a dropped socket could stall the caller. This is colab_cli 0.8.0's streaming
+    pattern plus the stdin channel. There is no wall-clock timeout here:
+    interactive runs end on idle, cancellation, or a lost kernel, and the UI
+    offers Stop.
     """
     import queue
     import threading
@@ -199,11 +202,11 @@ async def exec_code_impl(
 ) -> dict:
     """Execute Python code in a session.
 
-    ``interactive`` selects the kernel path: a cell or script that may call
-    ``input()`` streams through jupyter-kernel-client's
-    ``execute_interactive`` and runs until done/cancel; batch work (AI tools,
-    installs, zip, keep-alive) uses colab_cli's ``execute_code`` with its
-    idle timeout.
+    ``interactive`` selects the kernel path: a cell, script or auth dialog
+    streams through the app's slice-polled loop (``_stream_interactive``) and
+    runs until done/cancel; batch work (AI tools, installs, zip, keep-alive)
+    uses colab_cli's ``execute_code`` with its idle timeout. ``timeout`` only
+    applies to batch work — interactive runs are ended by the UI's Stop.
 
     `env` maps KEY -> VALUE for remote-kernel environment injection (upstream
     `colab run/exec --env` analog). Values travel to the kernel ONLY — history

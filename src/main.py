@@ -63,6 +63,7 @@ apply_storage_patches()
 from app_shell import AppShell
 from components.new_session_sheet import show_new_session_sheet
 from core import constants, tokens
+from core.log_redaction import RedactingFormatter
 from core.notifications import show_notification
 from core.state import state
 from core.stdin_hook import setup_global_stdin_hook
@@ -77,7 +78,7 @@ from state import ControllerMethods, ControllerMethodsCtx, ServiceCtx, Services
 root_logger = logging.getLogger()
 root_logger.setLevel(logging.INFO)
 
-log_fmt = logging.Formatter(
+log_fmt = RedactingFormatter(
     "%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     datefmt="%H:%M:%S",
 )

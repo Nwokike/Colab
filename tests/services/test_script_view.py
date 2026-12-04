@@ -345,3 +345,13 @@ def test_plain_script_does_not_offer_run_cell():
     assert '"Run Cell"' not in src
     assert "block_at_offset" not in src
     assert "has_cell_markers" not in src
+
+
+def test_script_view_has_a_stop_that_cancels_the_run():
+    """Interactive runs are unbounded; the Stop button is their only exit."""
+    import pathlib
+
+    src = pathlib.Path("src/screens/session/script_view.py").read_text(encoding="utf-8")
+    assert '"Stop"' in src
+    assert "ft.Icons.STOP_ROUNDED" in src
+    assert "services.colab.cancel()" in src

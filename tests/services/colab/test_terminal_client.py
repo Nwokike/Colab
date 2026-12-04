@@ -126,3 +126,27 @@ def test_reconnect_rebuilds_ws_url_with_fresh_token():
     # The WS URL was rebuilt from the re-read (fresh) credentials.
     assert built["token"] == "tok-fresh"
     assert client.ws_url == "wss://rebuilt?t=tok-fresh"
+
+
+def test_creating_a_terminal_never_logs_the_proxy_token(caplog):
+    """The POST URL carries the token; the log line must not."""
+    import logging
+    from unittest.mock import MagicMock
+
+    from services.colab import terminal_client
+
+    response = MagicMock()
+    response.json.return_value = {"name": "1"}
+
+    with (
+        caplog.at_level(logging.INFO, logger="services.colab.terminal_client"),
+        patch.object(terminal_client.httpx, "post", return_value=response),
+    ):
+        url = terminal_client.create_terminal_ws_url(
+            "https://8080-m.example.dev", "tok-secret", None
+        )
+
+    assert "tok-secret" not in caplog.text
+    assert "Creating PTY terminal" in caplog.text
+    # The token is still used — only the log is clean.
+    assert "tok-secret" in url

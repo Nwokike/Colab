@@ -17,6 +17,8 @@ import types
 from pathlib import Path
 from typing import ClassVar
 
+from core.log_redaction import RedactingFormatter
+
 logger = logging.getLogger(__name__)
 
 
@@ -79,7 +81,7 @@ class MemoryLogHandler(logging.Handler):
 _memory_log_handler = MemoryLogHandler()
 _memory_log_handler.setLevel(logging.DEBUG)
 _memory_log_handler.setFormatter(
-    logging.Formatter(
+    RedactingFormatter(
         "%(asctime)s [%(name)s] %(levelname)s: %(message)s", datefmt="%H:%M:%S"
     )
 )
@@ -105,7 +107,7 @@ def set_log_to_stderr(enabled: bool):
         handler = logging.StreamHandler(sys.stderr)
         handler.setLevel(logging.DEBUG)
         handler.setFormatter(
-            logging.Formatter(
+            RedactingFormatter(
                 "%(asctime)s [%(name)s] %(levelname)s: %(message)s",
                 datefmt="%H:%M:%S",
             )
@@ -133,6 +135,17 @@ def _use_file_keyring(storage_dir: str) -> None:
     logger.info("Keyring backend: file at %s", backend.file_path)
 
 
+def _is_keyrings_alt(candidate) -> bool:
+    """Whether a keyring backend comes from keyrings.alt.
+
+    That package is installed for the Android file store only. Its backends
+    must never become the desktop vault: PlaintextKeyring writes a plaintext
+    file, and the Google/Gnome/Windows backends are not the OS credential
+    store this app promises.
+    """
+    return type(candidate).__module__.startswith("keyrings.alt")
+
+
 def configure_keyring(storage_dir: str) -> None:
     """Select the keyring backend before any auth call.
 
@@ -149,20 +162,57 @@ def configure_keyring(storage_dir: str) -> None:
         return
     try:
         import keyring
+        from keyring.backends.chainer import ChainerBackend
         from keyring.backends.fail import Keyring as FailKeyring
+        from keyring.backends.null import Keyring as NullKeyring
 
-        if isinstance(keyring.get_keyring(), FailKeyring):
+        backend = keyring.get_keyring()
+        if isinstance(backend, (FailKeyring, NullKeyring)) or _is_keyrings_alt(
+            backend
+        ):
             _use_file_keyring(storage_dir)
+            return
+        if isinstance(backend, ChainerBackend):
+            # keyrings.alt is installed for the Android file store, but its
+            # backends join the desktop chain automatically. Letting the chain
+            # fall through to them can silently write tokens to a plaintext
+            # file in the user's home directory (PlaintextKeyring), and the
+            # package also ships non-native backends (Google/Gnome) that must
+            # not become the app's vault. Prefer a real OS backend and keep
+            # app storage as the explicit fallback.
+            candidates = [
+                candidate
+                for candidate in ChainerBackend.backends
+                if not isinstance(candidate, (FailKeyring, NullKeyring))
+                and not _is_keyrings_alt(candidate)
+            ]
+            if not candidates:
+                _use_file_keyring(storage_dir)
+                return
+            keyring.set_keyring(candidates[0])
     except Exception:
         logger.warning("No OS keyring backend; using app storage", exc_info=True)
         _use_file_keyring(storage_dir)
+
+
+def _token_identity(token_json: str) -> tuple[str | None, str | None] | None:
+    """The two fields that identify a sign-in without exposing the token."""
+    try:
+        data = json.loads(token_json)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    return (data.get("client_id"), data.get("refresh_token"))
 
 
 def migrate_legacy_token(storage_dir: str) -> None:
     """Move a pre-keyring ``token.json`` into the keyring, once.
 
     The CLI's ``get_credentials`` reads the same ``google-colab-cli`` entry,
-    so the migration keeps existing users signed in across the upgrade.
+    so the migration keeps existing users signed in across the upgrade. Every
+    keyring call is bounded: a locked or prompting keyring must not stall the
+    boot thread or the process shutdown.
     """
     path = os.path.join(storage_dir, "token.json")
     if not os.path.exists(path):
@@ -171,37 +221,54 @@ def migrate_legacy_token(storage_dir: str) -> None:
         import keyring
         from colab_cli.auth import KEYRING_SERVICE_NAME, KEYRING_USERNAME
 
-        existing = keyring.get_password(KEYRING_SERVICE_NAME, KEYRING_USERNAME)
-        if existing:
-            # Another account (e.g. the CLI's) already owns the entry. Never
-            # overwrite it or delete the file — the user decides.
-            logger.info("Keyring already has a token; leaving token.json in place")
-            return
+        from services.colab.cli_state import _run_with_timeout
+
+        def _get() -> str | None:
+            return keyring.get_password(KEYRING_SERVICE_NAME, KEYRING_USERNAME)
+
+        def _set(value: str) -> None:
+            keyring.set_password(KEYRING_SERVICE_NAME, KEYRING_USERNAME, value)
+
         with open(path, encoding="utf-8") as handle:
             token_json = handle.read().strip()
-        if token_json:
-            try:
-                data = json.loads(token_json)
-            except ValueError:
-                data = None
-            required = ("client_id", "client_secret", "refresh_token")
-            if not isinstance(data, dict) or not all(
-                data.get(field) for field in required
-            ):
-                logger.warning(
-                    "Legacy token.json is not a usable OAuth token; "
-                    "leaving it in place"
-                )
+        local_identity = _token_identity(token_json)
+
+        existing = _run_with_timeout(_get)
+        if existing:
+            if local_identity is not None and _token_identity(existing) == local_identity:
+                # The same sign-in is already in the keyring; drop the duplicate.
+                logger.info("Keyring already has this token; removing token.json")
+                os.remove(path)
                 return
-            # Re-check right before the write: the user may have signed in
-            # while this migration thread was blocked in the keyring.
-            if keyring.get_password(KEYRING_SERVICE_NAME, KEYRING_USERNAME):
-                logger.info(
-                    "Keyring gained a token during migration; keeping it"
-                )
-                return
-            keyring.set_password(KEYRING_SERVICE_NAME, KEYRING_USERNAME, token_json)
-            logger.info("Migrated token.json into the keyring")
+            # A different sign-in (e.g. the CLI's) owns the shared entry. Never
+            # overwrite it: say which account wins instead of switching silently.
+            logger.warning(
+                "Keyring already holds a different Colab sign-in; the app will "
+                "use it. token.json was kept at %s",
+                path,
+            )
+            return
+
+        data = None
+        try:
+            data = json.loads(token_json)
+        except ValueError:
+            pass
+        required = ("client_id", "client_secret", "refresh_token")
+        if not isinstance(data, dict) or not all(
+            data.get(field) for field in required
+        ):
+            logger.warning(
+                "Legacy token.json is not a usable OAuth token; leaving it in place"
+            )
+            return
+        # Re-check right before the write: the user may have signed in while
+        # this migration thread was blocked in the keyring.
+        if _run_with_timeout(_get):
+            logger.info("Keyring gained a token during migration; keeping it")
+            return
+        _run_with_timeout(lambda: _set(token_json))
+        logger.info("Migrated token.json into the keyring")
         os.remove(path)
     except Exception:
         # Keep the file: the next start retries the migration.

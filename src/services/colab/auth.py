@@ -115,6 +115,7 @@ async def get_auth_url_impl(service) -> str:
             os.makedirs(os.path.dirname(verifier_path), exist_ok=True)
             with open(verifier_path, "w") as f:
                 f.write(flow.code_verifier)
+            os.chmod(verifier_path, 0o600)
         except Exception as e:
             logger.error("Failed to save OAuth2 code verifier: %s", e)
 

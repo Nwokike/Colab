@@ -102,10 +102,12 @@ def show_ssh_access(page, services, state, session_name: str) -> None:
     proxy_block = commands["proxy"]
 
     explain = ft.Text(
-        "SSH is a secure shell protocol for connecting from another computer "
-        "or IDE. The app's Terminal tab is a real PTY on the VM, not SSH. "
-        "The commands below need the Colab CLI + OpenSSH + an Ed25519/ECDSA "
-        "key on the machine you connect from; Android has no ssh binary.",
+        "SSH is a secure shell protocol for connecting from a computer or "
+        "IDE. The app's Terminal tab is a real PTY on the VM, not SSH. The "
+        "commands below run on THIS computer and read this app's session "
+        "state (--config); they need the Colab CLI + OpenSSH + an "
+        "Ed25519/ECDSA key. Another computer needs that state file too. "
+        "Android has no ssh binary.",
         size=tokens.FONT_XS,
         color=ft.Colors.ON_SURFACE_VARIANT,
     )

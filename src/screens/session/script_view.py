@@ -120,6 +120,16 @@ def ScriptView(
             return
         page.run_task(_run, build_run_file_payload(text))
 
+    def _stop(e=None):
+        """Interrupt the running script.
+
+        Interactive runs stream until done/cancel (no wall-clock timeout), so
+        this button is the only way to stop a silent `while True` or a blocked
+        call. `cancel()` also interrupts the kernel, so a computation that
+        never prints still ends.
+        """
+        services.colab.cancel()
+
     async def _run_fresh(keep: bool):
         """`colab run`: a fresh VM for this script, then release it."""
         set_is_running(True)
@@ -297,6 +307,12 @@ def ScriptView(
                         icon=ft.Icons.PLAY_CIRCLE_ROUNDED,
                         on_click=_run_file,
                         disabled=is_running,
+                    ),
+                    ft.FilledTonalButton(
+                        "Stop",
+                        icon=ft.Icons.STOP_ROUNDED,
+                        on_click=_stop,
+                        disabled=not is_running,
                     ),
                     ft.OutlinedButton(
                         "Fresh VM",

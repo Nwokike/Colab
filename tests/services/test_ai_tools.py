@@ -5,6 +5,7 @@ interactive OAuth flows (mount_drive / auth_gcp), which need a human.
 """
 
 import asyncio
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -164,6 +165,30 @@ def test_the_new_session_becomes_active_so_the_next_tool_can_use_it():
     # And a session-bound tool from the SAME tool set now works.
     out = _run(tools["_exec"](code="print(1)"))
     assert "no session is open" not in out, out
+
+
+def test_plot_marker_survives_output_clipping():
+    """The [plot] marker must not be the part the output cap removes."""
+    services, state = _fresh()
+
+    async def exec_code(*_args, **kwargs):
+        on_output = kwargs["on_output"]
+        on_output(
+            {"type": "stream", "text": "x" * (ai_tools.TOOL_OUTPUT_CAP + 500)}
+        )
+        on_output(
+            {"type": "display_data", "data": {"image/png": "AAA"}, "metadata": {}}
+        )
+        return []
+
+    services.colab.exec_code = exec_code
+    tools = _by_name(ai_tools.build_tools("sess", services, state))
+
+    out = _run(tools["_exec"](code="plot()"))
+    text = json.loads(out)["text"]
+
+    assert text.endswith("[plot]"), text[-80:]
+    assert "truncated" in text
 
 
 def test_a_paid_accelerator_is_the_users_decision():

@@ -504,6 +504,12 @@ def build_account_section(page: ft.Page, state, services) -> ft.Column:
                     shutil.copyfile(src, dest)
                 except shutil.SameFileError:
                     pass
+                try:
+                    # The client config carries client_secret; keep it owner-only
+                    # like the CLI state files.
+                    os.chmod(dest, 0o600)
+                except OSError:
+                    logger.warning("Could not restrict permissions on %s", dest)
                 return dest
             finally:
                 if temp and os.path.exists(temp):
