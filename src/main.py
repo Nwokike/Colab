@@ -128,6 +128,7 @@ class AppController:
         # crashed with `AttributeError: 'AppController' object has no
         # attribute '_startup_lock'` seconds after launch.
         self._startup_lock = asyncio.Lock()
+        self._migration_task = None
 
     async def check_for_updates(self, notify_if_latest: bool = False) -> None:
         """Check version.json on main for a newer build or announcement.
@@ -291,7 +292,7 @@ class AppController:
         # connectivity event that lands before this line cannot miss it.
 
         # Persistent "session running" notification + Android foreground
-        # service (flet-notifications 1.1.0-dev, ported from proot-distro):
+        # service (flet-notifications, ported from proot-distro):
         # the FGS keeps the process alive while minimized; the
         # notification's Exit action is the real "close the app".
         from services.session_notify import SessionNotificationService
@@ -343,10 +344,6 @@ class AppController:
             try:
                 await self.colab_service.init()
                 state.cli_available = self.colab_service.is_available
-                # Keep the CLI's own logging in sync with the app preference
-                cli_state = getattr(self.colab_service, "_cli_state", None)
-                if cli_state is not None:
-                    cli_state.logtostderr = state.logtostderr
             except Exception as ex:
                 logger.warning("CLI init failed: %s", ex)
                 state.cli_available = False
@@ -365,6 +362,14 @@ class AppController:
         from core.storage_patch import set_log_to_stderr
 
         set_log_to_stderr(state.logtostderr)
+
+        # Old token.json -> keyring, after the first frame: a locked keyring
+        # must never stall launch. The bootstrap awaits it (bounded) so the
+        # first auth check cannot race the migration and report signed-out.
+        # A connectivity event may reach _bootstrap_state first; that path
+        # creates the same single task, so this only fills a missing one.
+        if self._migration_task is None:
+            self._migration_task = page.run_task(self._migrate_legacy_token)
 
         # ── Routing (deep links + internal navigation share one entry point) ──
         import urllib.parse
@@ -664,9 +669,6 @@ class AppController:
             saved_ai_router = await self.storage.get(constants.STORAGE_AI_ROUTER_URL)
             state.ai_router_url = saved_ai_router or ""
 
-            saved_thinking = await self.storage.get(constants.STORAGE_AI_THINKING)
-            if saved_thinking in constants.THINKING_DEPTHS:
-                state.ai_thinking = saved_thinking
 
             # Configure the provider once at startup ONLY when an override
             # exists. Without one there is no port to point at yet — the router
@@ -687,6 +689,20 @@ class AppController:
             else:
                 state.logtostderr = True
 
+            # colab-cli passthrough settings (global flags and exec output).
+            state.oauth_client_config = (
+                await self.storage.get(constants.STORAGE_OAUTH_CONFIG) or ""
+            )
+            state.cli_config_path = (
+                await self.storage.get(constants.STORAGE_CLI_CONFIG) or ""
+            )
+            # The CLI init task may already have built a State with the default
+            # paths; drop it so the restored --config / --client-oauth-config
+            # apply to the first session call.
+            from services.colab.cli_state import reset_state
+
+            reset_state()
+
             # Restore the onboarding flag HERE, before any network call: the
             # shell renders as soon as app_ready flips, and a boot path that
             # leaves onboarding_done at its False default paints a flash of
@@ -697,6 +713,17 @@ class AppController:
             state.onboarding_done = saved_onboarding == "true"
         except Exception as e:
             logger.warning("Failed to restore some preferences: %s", e)
+
+    async def _migrate_legacy_token(self) -> None:
+        try:
+            from core.storage_patch import migrate_legacy_token, resolve_storage_dir
+
+            await asyncio.wait_for(
+                asyncio.to_thread(migrate_legacy_token, resolve_storage_dir()),
+                timeout=10,
+            )
+        except Exception:
+            logger.warning("Legacy token migration skipped", exc_info=True)
 
     async def _refresh_auth_state(self) -> bool:
         """Verify Google reachability and auth without treating timeouts as sign-out."""
@@ -751,6 +778,14 @@ class AppController:
         app_ready mid-boot), with a stage line so the wait reads as progress.
         """
         async with self._startup_lock:
+            migration = self._migration_task
+            if migration is None:
+                migration = self.page.run_task(self._migrate_legacy_token)
+                self._migration_task = migration
+            try:
+                await asyncio.wait_for(asyncio.shield(migration), timeout=10)
+            except Exception:
+                logger.debug("Legacy token migration not finished", exc_info=True)
             state.app_ready = False
             state.startup_stage = "Checking sign-in…"
             try:
@@ -906,8 +941,8 @@ class AppController:
                 ft.AppLifecycleState.DETACH,
             ):
                 # Backgrounded: the screen may sleep again. The process
-                # itself survives until the user closes the app; a foreground
-                # service for Doze-proofing lands with Flet 1.1.0.
+                # itself survives until the user closes the app; the
+                # flet-notifications foreground service handles Doze.
                 await self._wakelock_set(False)
                 if hasattr(self, "router_watchdog") and self.router_watchdog:
                     self.router_watchdog.set_background(True)

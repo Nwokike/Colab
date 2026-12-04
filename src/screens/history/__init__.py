@@ -242,7 +242,7 @@ def HistoryScreen() -> ft.Control:
                                         label="Session",
                                         value=selected_session or None,
                                         options=[
-                                            ft.dropdown.Option(n, n) for n in sessions
+                                            ft.DropdownOption(n, n) for n in sessions
                                         ],
                                         border=ft.OutlineInputBorder(
                                             border_radius=tokens.RADIUS_MD
@@ -257,19 +257,19 @@ def HistoryScreen() -> ft.Control:
                                                 label="Event Type",
                                                 value=filter_type,
                                                 options=[
-                                                    ft.dropdown.Option(
+                                                    ft.DropdownOption(
                                                         "all", "All Events"
                                                     ),
-                                                    ft.dropdown.Option(
+                                                    ft.DropdownOption(
                                                         "execution", "Executions"
                                                     ),
-                                                    ft.dropdown.Option(
+                                                    ft.DropdownOption(
                                                         "file_operation", "File Ops"
                                                     ),
-                                                    ft.dropdown.Option(
+                                                    ft.DropdownOption(
                                                         "automation", "Automation"
                                                     ),
-                                                    ft.dropdown.Option(
+                                                    ft.DropdownOption(
                                                         "session_created",
                                                         "Session Created",
                                                     ),
@@ -286,12 +286,12 @@ def HistoryScreen() -> ft.Control:
                                                 label="Show",
                                                 value=max_lines,
                                                 options=[
-                                                    ft.dropdown.Option("10", "Last 10"),
-                                                    ft.dropdown.Option("50", "Last 50"),
-                                                    ft.dropdown.Option(
+                                                    ft.DropdownOption("10", "Last 10"),
+                                                    ft.DropdownOption("50", "Last 50"),
+                                                    ft.DropdownOption(
                                                         "100", "Last 100"
                                                     ),
-                                                    ft.dropdown.Option("all", "All"),
+                                                    ft.DropdownOption("all", "All"),
                                                 ],
                                                 border=ft.OutlineInputBorder(
                                                     border_radius=tokens.RADIUS_MD

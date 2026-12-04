@@ -3,6 +3,23 @@ date — works fully offline. One line per release; keep the entry for the
 current APP_VERSION in sync when bumping (guarded by tests)."""
 
 CHANGELOG: dict[str, str] = {
+    "2.3.0": (
+        "- Flet 1.1.4 and Google Colab CLI 0.8.0 across the app\n"
+        "- Sign-in tokens move to the system keyring, shared with the CLI\n"
+        "- Timeout is now an idle limit — long jobs that keep printing no\n"
+        "  longer die at the wall clock — and 0 means no limit\n"
+        "- Figures fit the output box, start at the top, and open in a\n"
+        "  pan/zoom viewer with a Download button\n"
+        "- pandas and other rich outputs show their readable text, not HTML\n"
+        "- Assistant: a failed model no longer leaves pending tool calls and\n"
+        "  kills the turn; charts render inline in the chat\n"
+        "- SSH access: the real `colab ssh` commands for a computer/IDE, plus\n"
+        "  a one-command runner inside the app\n"
+        "- Scripts can run on a fresh VM and keep or release it afterwards\n"
+        "- Settings: OAuth client config, session state file, compute-unit\n"
+        "  link; the nonfunctional thinking-depth control is gone\n"
+        "- Security: keyring storage, owner-only state files, redacted logs"
+    ),
     "2.2.1": (
         "- The header credit pill and the compute chip update the moment the\n"
         "  numbers change — an assistant credit reward lands instantly, and a\n"

@@ -1,7 +1,7 @@
 """Persistent "session running" notification + Android foreground service.
 
-Ported from proot-distro-flet's committed pattern (flet-notifications
-1.1.0-dev): while a Colab session is active, a sticky foreground service
+Ported from proot-distro-flet's committed pattern (flet-notifications):
+while a Colab session is active, a sticky foreground service
 keeps the Android process alive when the app is minimized, showing an
 ongoing notification with an Exit action. Tapping the notification restores
 the session view; Exit stops the service and kills the process (the only

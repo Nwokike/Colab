@@ -202,6 +202,21 @@ def SessionScreen(session_name: str, mode: str, on_back) -> ft.Control:
             page, state, session_env_override, on_save=lambda _env: None
         )
 
+    def _open_ssh_access(e=None):
+        from screens.session.ssh_access import show_ssh_access
+
+        show_ssh_access(page, services, state, session_name)
+
+    async def _open_in_colab(e=None):
+        """``colab url``: attach the web UI to THIS CLI session."""
+        try:
+            url = await services.colab.get_session_url(
+                session_name, state.auth_method
+            )
+        except Exception:
+            url = f"https://colab.research.google.com/drive/{session_name}"
+        await ft.UrlLauncher().launch_url(url)
+
     def _sync_fab():
         if not page or not page.views:
             return
@@ -248,10 +263,8 @@ def SessionScreen(session_name: str, mode: str, on_back) -> ft.Control:
                 state=state,
                 snack=controller.show_snack,
             ),
-            on_open_browser=lambda e: page.run_task(
-                ft.UrlLauncher().launch_url,
-                f"https://colab.research.google.com/drive/{session_name}",
-            ),
+            on_open_browser=lambda e: page.run_task(_open_in_colab, e),
+            on_ssh_access=_open_ssh_access,
             on_view_logs=lambda e: controller.open_history(session_name),
             on_restart=_on_restart,
             on_stop=_on_stop,

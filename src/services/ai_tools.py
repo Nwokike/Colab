@@ -57,7 +57,7 @@ def _cell_has_plot(outputs: list) -> bool:
     """Whether a cell's output includes a figure.
 
     The model never sees the pixels — neither lm-router nor DDGS does multimodal
-    — so a plot is marked in words and the user looks at it in the notebook.
+    — so a plot is marked in words and the app renders the figure for the user.
     """
     for out in outputs or []:
         if not isinstance(out, dict):
@@ -206,7 +206,19 @@ def build_tools(session_name: str, services, state, ask_confirm=None) -> list:
                     chunks.append("\n".join(map(str, entry["traceback"])))
                     outputs.append(entry)
                 else:
-                    text = str(entry.get("text", ""))
+                    # display_data carries the text repr under `data`, not
+                    # `text`; without this the model saw "(no output)" for a
+                    # DataFrame/table even though the UI rendered it.
+                    text = entry.get("text")
+                    if text is None:
+                        data = entry.get("data")
+                        plain = data.get("text/plain") if isinstance(data, dict) else None
+                        text = (
+                            "".join(map(str, plain))
+                            if isinstance(plain, list)
+                            else (plain or "")
+                        )
+                    text = str(text)
                     chunks.append(text)
                     outputs.append(entry)
                     # Stream to UI in real-time
@@ -233,6 +245,10 @@ def build_tools(session_name: str, services, state, ask_confirm=None) -> list:
             # session, idle or not — never answer "no access to an idle session".
             await _with_recovery(_run_once)
             out = "".join(chunks).strip()
+            # The model cannot see pixels; a word marker is how it knows a
+            # figure exists and that the user is looking at it in the chat.
+            if _cell_has_plot(outputs):
+                out = f"{out}\n[plot]".strip() if out else "[plot]"
             # Attach outputs to the result for rich rendering in chat
             import json
             result = _clip(out) if out else "(no output)"

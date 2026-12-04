@@ -24,6 +24,7 @@ async def mount_drive_impl(
             on_output=on_output,
             intercept_oauth=True,
             stdin_hook=stdin_hook,
+            interactive=True,
         )
         for out in outputs or []:
             if out.get("output_type") == "error":
@@ -85,6 +86,7 @@ async def auth_gcp_on_vm_impl(
             on_output=on_output,
             intercept_oauth=True,
             stdin_hook=stdin_hook,
+            interactive=True,
         )
         for out in outputs or []:
             if out.get("output_type") == "error":

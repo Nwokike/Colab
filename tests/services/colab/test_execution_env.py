@@ -47,7 +47,6 @@ class FakeStore:
 def _make_state(session):
     st = MagicMock()
     st.store = FakeStore(session)
-    st.history = MagicMock()
     st.get_session = MagicMock(return_value=session)
     st.client = MagicMock()
     return st
@@ -81,17 +80,51 @@ def _run_exec(env=None, timeout=30.0):
     fake_runtime.execute_code = MagicMock(side_effect=_fake_execute)
     fake_runtime.kernel_client = MagicMock()
 
+    hist = MagicMock()
     with (
         patch("colab_cli.common.State", side_effect=lambda: st),
         patch(
             "colab_cli.runtime.ColabRuntime",
             side_effect=lambda *a, **k: fake_runtime,
         ),
+        patch("services.colab.execution.history_logger", return_value=hist),
     ):
         result = asyncio.run(
             execution.exec_code_impl(svc, "print('hi')", "s1", timeout=timeout, env=env)
         )
-    return sent, st, result
+    return sent, hist, result
+
+
+def test_interactive_execution_uses_the_streaming_loop():
+    svc = _service()
+    session = _session()
+    st = _make_state(session)
+    fake_runtime = MagicMock()
+    fake_runtime.execute_code = MagicMock(return_value=[])
+    fake_runtime.kernel_client = MagicMock()
+    hist = MagicMock()
+
+    with (
+        patch("colab_cli.common.State", side_effect=lambda: st),
+        patch(
+            "colab_cli.runtime.ColabRuntime",
+            side_effect=lambda *a, **k: fake_runtime,
+        ),
+        patch("services.colab.execution.history_logger", return_value=hist),
+        patch(
+            "services.colab.execution._stream_interactive",
+            return_value=[{"output_type": "stream", "text": "ok"}],
+        ) as stream,
+    ):
+        result = asyncio.run(
+            execution.exec_code_impl(
+                svc, "print('hi')", "s1", interactive=True
+            )
+        )
+
+    stream.assert_called_once()
+    assert stream.call_args.args[1] == "print('hi')"
+    assert result[0]["output_type"] == "stream"
 
 
 def test_env_prelude_ordering_after_preflight():
@@ -109,9 +142,9 @@ def test_no_env_no_prelude():
 
 
 def test_history_logs_code_and_keys_not_values():
-    _, st, _ = _run_exec(env={"MY_KEY": "s3cr3t-value"})
+    _, hist, _ = _run_exec(env={"MY_KEY": "s3cr3t-value"})
     (call,) = [
-        c for c in st.history.log_event.call_args_list if c.args[1] == "execution"
+        c for c in hist.log_event.call_args_list if c.args[1] == "execution"
     ]
     payload = call.args[2]
     assert payload["code"] == "print('hi')"

@@ -10,7 +10,7 @@
   <a href="https://play.google.com/store/apps/details?id=ng.kiri.collabshell"><img src="https://img.shields.io/badge/Google_Play-Android-3DDC84?style=for-the-badge&logo=google-play&logoColor=white" alt="Google Play Store" /></a>
   <a href="https://github.com/Nwokike/Colab/releases/latest"><img src="https://img.shields.io/badge/Download_Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows" /></a>
   <a href="https://github.com/Nwokike/Colab/releases/latest"><img src="https://img.shields.io/badge/Download_Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black" alt="Linux" /></a>
-  <img src="https://img.shields.io/badge/Built_with-Flet_1.1.0-00B0FF?style=for-the-badge&logo=flutter&logoColor=white" alt="Flet" />
+  <img src="https://img.shields.io/badge/Built_with-Flet_1.1.4-00B0FF?style=for-the-badge&logo=flutter&logoColor=white" alt="Flet" />
   <img src="https://img.shields.io/badge/Python-3.14-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python" />
 </p>
 
@@ -42,7 +42,7 @@
 | **Folder Zip-and-Download** | Archive and download entire remote directory structures (`/content/folder`) right to your local device with live sweeping progress bars. |
 | **Google Drive & GCP Mounts** | Mount your personal Google Drive storage (`/content/drive`) or propagate Google Cloud credentials with real-time execution progress. |
 | **Exportable Event Logs** | Maintain universal history profiles (`storage/history/`) and export session logs as Jupyter Notebooks (.ipynb), Markdown (.md), or plain text. |
-| **Sandbox Security** | Secure OAuth2 credentials management sandboxed directly on your device storage. |
+| **Sandbox Security** | OAuth2 tokens live in the OS keyring on desktop (a private app-storage file store on Android), never in plain settings. |
 
 ## Screenshots
 
@@ -59,11 +59,12 @@
 ## Features
 
 - **Desktop Keyboard Shortcuts (F1 for the cheat sheet)** — Jupyter-standard notebook shortcuts (Shift+Enter run & advance, Ctrl+Enter run in place, Alt+Enter run & insert, Ctrl+S export `.ipynb`), leak-free terminal combos intercepted before the PTY (Ctrl+Shift+T/W/F/L/C/V, Ctrl+Shift+1..9, zoom), and Files shortcuts (F5 refresh, Alt+Up parent, Ctrl+A select all).
-- **React-Like Declarative UI (Flet 1.1.0)** — The entire app is built on Flet's new functional component model (`@ft.component`, `@ft.observable`, `use_state`, `use_effect`): state mutations trigger surgical re-renders instead of full-page repaints.
+- **React-Like Declarative UI (Flet 1.1.4)** — The entire app is built on Flet's new functional component model (`@ft.component`, `@ft.observable`, `use_state`, `use_effect`): state mutations trigger surgical re-renders instead of full-page repaints.
 - **Colab Shell-Branded Design System** — Adaptive light and dark themes styled to the Google Colab branding palette; terminal, cards, and glass surfaces all follow the active mode automatically.
 - **Interactive TTY Terminal Emulation** — Dedicated PTY terminal engine connecting directly to Colab WebSocket endpoints (`/api/terminals`), with inline theme cycling, one-tap reconnect, and zoom.
-- **Universal Storage & History Normalization** — Monkey-patched backend state persistence (`storage_patch.py`) guaranteeing history and execution logs save reliably across Android and Linux desktops.
-- **Native OS File Picker & Zip-and-Download** — Save files anywhere on your OS/Android device without permission headaches, and archive entire cloud folders on the fly.
+- **App-Storage State & Keyring Sign-In** — Session state, history and logs live in the app's storage directory, and the OAuth token uses the same keyring entry as the Colab CLI on desktop (a private file store on Android).
+- **Native OS File Picker & Zip-and-Download** — Save files anywhere on your OS/Android device without permission headaches, and archive entire cloud folders on the fly. Rendered figures get the same treatment: tap a chart to pan/zoom, then Download it through the system save dialog.
+- **SSH Access & Fresh-VM Runs** — copy the real `colab ssh` commands for a computer or IDE, run one command from inside the app, and run a script on a fresh VM that is released (or kept) afterwards.
 - **Dynamic Onboarding Guide** — 3-step walk-through onboarding introducing features with gesture-swipe controls.
 - **Non-Blocking Execution** — Asynchronous connection wrappers ensuring the Flet UI stays fully responsive during long remote computations.
 - **Tested & Ruff-Compliant** — pytest suite for the shortcut engine and notebook model; clean, formatted, strictly linted codebase.
@@ -87,9 +88,9 @@ An AI agent built into the app that **acts, not just explains**:
 
 | Layer | Technology | Purpose |
 | :--- | :--- | :--- |
-| **Frontend** | Flet 1.1.0 (declarative components) | Cross-platform React-like UI with observable state models and surgical re-renders |
+| **Frontend** | Flet 1.1.4 (declarative components) | Cross-platform React-like UI with observable state models and surgical re-renders |
 | **Client Service** | `google-colab-cli` SDK | Wrapper for Colab session management and code execution |
-| **Local Database** | Flat JSON Storage (`storage.json`) | Key-value store for app settings, theme state, and credentials |
+| **Local Database** | Flat JSON Storage (`storage.json`) | Key-value store for app settings and theme state; OAuth tokens live in the OS keyring (a private file store on Android) |
 | **Auth Provider** | Google OAuth2 | Secure user authentication to manage personal Google Cloud instances |
 
 ### Visual Flow
@@ -99,7 +100,7 @@ graph TB
     subgraph COLLABSHELL_CLIENT ["📱 COLLABSHELL CLIENT (Android App)"]
         UI["🎨 Flet Reactive UI (Home | Session | Terminal | Settings)"]
         Service["⚙️ Colab Service wrapper"]
-        Storage["💾 Local Storage (settings & credentials)"]
+        Storage["💾 Local Storage (settings & session state)"]
         UI --> Service
         UI --> Storage
     end

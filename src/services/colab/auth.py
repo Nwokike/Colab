@@ -13,9 +13,9 @@ async def init_impl(service) -> bool:
     try:
 
         def _init():
-            from colab_cli.common import State
+            from services.colab.cli_state import get_state
 
-            service._cli_state = State()
+            service._cli_state = get_state("oauth2")
             service._cli_available = True
             return True
 
@@ -77,30 +77,41 @@ def _auth_error_message(exc: BaseException) -> str:
     )
 
 
+def _verifier_path() -> str:
+    """The PKCE verifier lives in app storage, beside the state files."""
+    from services.colab.cli_state import storage_root
+
+    return os.path.join(storage_root(), "code_verifier.txt")
+
+
+def _client_config() -> dict:
+    """The OAuth client JSON: the chosen ``--client-oauth-config`` or bundled."""
+    from core.state import state
+
+    path = str(getattr(state, "oauth_client_config", "") or "").strip()
+    if path and os.path.exists(path):
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle)
+    from importlib import resources
+
+    return json.loads(
+        resources.files("colab_cli").joinpath("oauth_config.json").read_text()
+    )
+
+
 async def get_auth_url_impl(service) -> str:
     """Generate the OAuth2 authorization URL for the user to visit."""
 
     def _get_url():
-        from importlib import resources
-
-        from colab_cli.auth import (
-            PUBLIC_SCOPES,
-            REMOTE_REDIRECT_URI,
-            TOKEN_CONFIG_PATH,
-        )
+        from colab_cli.auth import PUBLIC_SCOPES, REMOTE_REDIRECT_URI
         from google_auth_oauthlib.flow import InstalledAppFlow
 
-        config_resource = resources.files("colab_cli").joinpath("oauth_config.json")
-        client_config = json.loads(config_resource.read_text())
-
-        flow = InstalledAppFlow.from_client_config(client_config, PUBLIC_SCOPES)
+        flow = InstalledAppFlow.from_client_config(_client_config(), PUBLIC_SCOPES)
         flow.redirect_uri = REMOTE_REDIRECT_URI
         auth_url, _ = flow.authorization_url(prompt="consent", token_usage="remote")
 
         try:
-            verifier_path = os.path.join(
-                os.path.dirname(TOKEN_CONFIG_PATH), "code_verifier.txt"
-            )
+            verifier_path = _verifier_path()
             os.makedirs(os.path.dirname(verifier_path), exist_ok=True)
             with open(verifier_path, "w") as f:
                 f.write(flow.code_verifier)
@@ -116,25 +127,16 @@ async def authenticate_oauth2_impl(service, code: str) -> dict:
     """Complete the OAuth2 flow with the authorization code."""
 
     def _auth(code):
-        from importlib import resources
-
-        from colab_cli.auth import (
-            PUBLIC_SCOPES,
-            REMOTE_REDIRECT_URI,
-            TOKEN_CONFIG_PATH,
-        )
+        from colab_cli.auth import PUBLIC_SCOPES, REMOTE_REDIRECT_URI
         from google.auth.transport.requests import Request
         from google_auth_oauthlib.flow import InstalledAppFlow
 
-        config_resource = resources.files("colab_cli").joinpath("oauth_config.json")
-        client_config = json.loads(config_resource.read_text())
+        from services.colab.cli_state import set_token_json
 
-        flow = InstalledAppFlow.from_client_config(client_config, PUBLIC_SCOPES)
+        flow = InstalledAppFlow.from_client_config(_client_config(), PUBLIC_SCOPES)
         flow.redirect_uri = REMOTE_REDIRECT_URI
 
-        verifier_path = os.path.join(
-            os.path.dirname(TOKEN_CONFIG_PATH), "code_verifier.txt"
-        )
+        verifier_path = _verifier_path()
         fetch_kwargs = {"code": code}
         if os.path.exists(verifier_path):
             try:
@@ -156,11 +158,15 @@ async def authenticate_oauth2_impl(service, code: str) -> dict:
                 os.remove(verifier_path)
             except Exception:
                 logger.exception("Suppressed exception")
-        os.makedirs(os.path.dirname(TOKEN_CONFIG_PATH), exist_ok=True)
-        with open(TOKEN_CONFIG_PATH, "w") as f:
-            f.write(creds.to_json())
 
+        # Same keyring entry the CLI reads (google-colab-cli / oauth_token).
+        set_token_json(creds.to_json())
         creds.refresh(Request())
+        set_token_json(creds.to_json())
+        from services.colab.cli_state import reset_client
+
+        reset_client()
+
         import urllib.parse
         import urllib.request
 
@@ -188,9 +194,15 @@ async def check_auth_impl(service) -> dict:
         import urllib.parse
         import urllib.request
 
-        from colab_cli.auth import PUBLIC_SCOPES, TOKEN_CONFIG_PATH
+        from colab_cli.auth import PUBLIC_SCOPES
         from google.auth.transport.requests import Request as _Req
         from google.oauth2.credentials import Credentials
+
+        from services.colab.cli_state import (
+            delete_token,
+            get_token_json,
+            set_token_json,
+        )
 
         def result(authenticated, status, email="", expires_in="", error=""):
             return {
@@ -202,13 +214,28 @@ async def check_auth_impl(service) -> dict:
                 "error": error,
             }
 
-        if not os.path.exists(TOKEN_CONFIG_PATH):
-            return result(False, "unauthenticated")
-
         try:
-            creds = Credentials.from_authorized_user_file(
-                TOKEN_CONFIG_PATH, PUBLIC_SCOPES
-            )
+            token_json = get_token_json()
+            if not token_json:
+                return result(False, "unauthenticated")
+            try:
+                creds = Credentials.from_authorized_user_info(
+                    json.loads(token_json), PUBLIC_SCOPES
+                )
+            except ValueError:
+                # A malformed keyring entry must not read as a Google outage:
+                # clear it so the sign-in flow can start fresh.
+                logger.warning(
+                    "Stored OAuth token is malformed; clearing it so sign-in "
+                    "can start fresh"
+                )
+                try:
+                    delete_token()
+                except Exception:
+                    logger.warning(
+                        "Could not clear the malformed token", exc_info=True
+                    )
+                return result(False, "unauthenticated")
             if not creds:
                 return result(False, "unauthenticated")
 
@@ -217,9 +244,8 @@ async def check_auth_impl(service) -> dict:
                     return result(False, "unauthenticated")
                 try:
                     creds.refresh(_Req())
-                    # Persist refreshed token
-                    with open(TOKEN_CONFIG_PATH, "w") as f:
-                        f.write(creds.to_json())
+                    # Persist the refreshed token in the shared keyring entry.
+                    set_token_json(creds.to_json())
                 except Exception as ref_err:
                     status = _auth_status_for_error(ref_err)
                     logger.warning(
@@ -251,7 +277,7 @@ async def check_auth_impl(service) -> dict:
             try:
                 expires_min = int(expires_in) // 60
                 expires_str = f"{expires_min}m"
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 expires_str = str(expires_in)
 
             return result(True, "authenticated", email, expires_str)
@@ -271,11 +297,23 @@ async def clear_token_impl(service) -> bool:
     """Delete the cached OAuth2 token."""
 
     def _clear():
-        from colab_cli.auth import TOKEN_CONFIG_PATH
+        from core.storage_patch import resolve_storage_dir
+        from services.colab.cli_state import delete_token, reset_client
 
-        if os.path.exists(TOKEN_CONFIG_PATH):
-            os.remove(TOKEN_CONFIG_PATH)
-            return True
-        return False
+        try:
+            removed = delete_token()
+        except Exception:
+            logger.warning("Keyring delete failed", exc_info=True)
+            removed = False
+        reset_client()
+        # A pre-keyring install may still have the old file; remove it too.
+        legacy = os.path.join(resolve_storage_dir(), "token.json")
+        if os.path.exists(legacy):
+            try:
+                os.remove(legacy)
+                removed = True
+            except OSError:
+                logger.warning("Could not remove %s", legacy, exc_info=True)
+        return removed
 
     return await asyncio.to_thread(_clear)

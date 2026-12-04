@@ -1,10 +1,21 @@
-from typing import ClassVar
+"""App storage paths, mobile runtime shims, and keyring setup.
 
-"""Dynamic patcher to redirect colab_cli storage paths for Android/Local consistency."""
+colab_cli is used as a library, not as a subprocess. Its state paths and token
+store are supplied through its public API (``services.colab.cli_state``), so
+no colab_cli function is monkey-patched. What remains here is platform
+adaptation: Flet's Android Python omits ``wsgiref`` (google_auth_oauthlib
+imports it) and has no OS keyring.
+"""
 
+from __future__ import annotations
+
+import json
 import logging
 import os
+import sys
+import types
 from pathlib import Path
+from typing import ClassVar
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +65,7 @@ class MemoryLogHandler(logging.Handler):
         try:
             msg = self.format(record)
             MemoryLogHandler._logs.append(msg)
-            if len(MemoryLogHandler._logs) > MemoryLogHandler._MAX_LOGS:
+            if len(MemoryLogHandler._logs) > self._MAX_LOGS:
                 MemoryLogHandler._logs.pop(0)
         except Exception:
             # Never log here — this IS a logging handler; logging would recurse.
@@ -106,228 +117,139 @@ def set_log_to_stderr(enabled: bool):
         _stderr_log_handler = None
 
 
-def apply_storage_patches():
-    # 1. Resolve storage directory — shared with StorageService
-    storage_dir = resolve_storage_dir()
+def _is_android() -> bool:
+    """True on the Android Python runtime."""
+    return sys.platform == "android" or "ANDROID_ROOT" in os.environ
 
-    os.makedirs(storage_dir, exist_ok=True)
 
-    # 2. Patch colab_cli modules
-    import sys
-    import types
+def _use_file_keyring(storage_dir: str) -> None:
+    """Point keyring at a file in app storage (Android, headless Linux)."""
+    import keyring
+    from keyrings.alt.file import PlaintextKeyring
 
-    # Flet's Android engine strips 'wsgiref' which google_auth_oauthlib depends on.
-    # Since we don't run local servers on Android, we can safely mock it.
-    if "wsgiref" not in sys.modules:
-        wsgiref = types.ModuleType("wsgiref")
-        sys.modules["wsgiref"] = wsgiref
+    backend = PlaintextKeyring()
+    backend.file_path = os.path.join(storage_dir, "keyring.cfg")
+    keyring.set_keyring(backend)
+    logger.info("Keyring backend: file at %s", backend.file_path)
 
-        wsgiref_util = types.ModuleType("wsgiref.util")
-        sys.modules["wsgiref.util"] = wsgiref_util
-        wsgiref_util.request_uri = lambda *a, **k: ""
-        wsgiref.util = wsgiref_util
 
-        wsgiref_simple_server = types.ModuleType("wsgiref.simple_server")
-        sys.modules["wsgiref.simple_server"] = wsgiref_simple_server
+def configure_keyring(storage_dir: str) -> None:
+    """Select the keyring backend before any auth call.
 
-        class MockWSGIRequestHandler:
-            pass
-
-        class MockWSGIServer:
-            allow_reuse_address = False
-
-        wsgiref_simple_server.WSGIRequestHandler = MockWSGIRequestHandler
-        wsgiref_simple_server.WSGIServer = MockWSGIServer
-        wsgiref_simple_server.make_server = lambda *a, **k: None
-        wsgiref.simple_server = wsgiref_simple_server
-
-    # Android/mobile Jupyter client may be incomplete or missing entirely;
-    # ensure all expected attributes exist so downstream imports don't fail.
-    if "jupyter_kernel_client" not in sys.modules:
-        try:
-            import jupyter_kernel_client  # noqa: F401 — ensures it's in sys.modules
-        except ImportError:
-
-            def _make_stub_module(fullname):
-                mod = types.ModuleType(fullname)
-                sys.modules[fullname] = mod
-                return mod
-
-            _make_stub_module("jupyter_kernel_client")
-
-    ctx = sys.modules["jupyter_kernel_client"]
-
-    # Patch every public attribute that the real module exposes
-    _jupyter_kernel_client_attrs = {
-        "JupyterSubprotocol": None,
-        "KernelClient": None,
-        "KernelHttpManager": None,
-        "KernelWebSocketClient": None,
-        "KonsoleApp": None,
-        "LanguageSnippets": None,
-        "SNIPPETS_REGISTRY": None,
-        "VariableDescription": None,
-        "client": None,
-        "constants": None,
-        "konsoleapp": None,
-        "log": None,
-        "manager": None,
-        "models": None,
-        "shell": None,
-        "snippets": None,
-        "utils": None,
-        "wsclient": None,
-    }
-
-    for name in _jupyter_kernel_client_attrs:
-        if not hasattr(ctx, name):
-            setattr(ctx, name, None)
-
-    # JupyterSubprotocol is special — create a proper enum so code that checks
-    # isinstance(value, JupyterSubprotocol) or accesses .value doesn't crash.
-    if ctx.JupyterSubprotocol is None:
-        import enum
-
-        class MockJupyterSubprotocol(enum.Enum):
-            DEFAULT = "v1.kernel.websocket.jupyter.org"
-
-        ctx.JupyterSubprotocol = MockJupyterSubprotocol
-
-    # Ensure wsclient submodule exists (some imports access it directly)
-    if "jupyter_kernel_client.wsclient" not in sys.modules:
-        wsclient_mod = types.ModuleType("jupyter_kernel_client.wsclient")
-        sys.modules["jupyter_kernel_client.wsclient"] = wsclient_mod
-        ctx.wsclient = wsclient_mod
-        wsclient_mod.JupyterSubprotocol = ctx.JupyterSubprotocol
-
-    import colab_cli.auth
-    import colab_cli.common
-    import colab_cli.history
-    import colab_cli.state
-
-    # Override token path
-    colab_cli.auth.TOKEN_CONFIG_PATH = os.path.join(storage_dir, "token.json")
-
-    # Patch State.__init__ so every new State instance gets the correct paths
-    original_state_init = colab_cli.common.State.__init__
-
-    def patched_state_init(self, *args, **kwargs):
-        original_state_init(self, *args, **kwargs)
-        self.config_path = os.path.join(storage_dir, "sessions.json")
-        self.client_oauth_config = os.path.join(storage_dir, "oauth_config.json")
-
-    colab_cli.common.State.__init__ = patched_state_init
-
-    # Override HistoryLogger init so all logs go to canonical storage/history directory
-    original_history_init = colab_cli.history.HistoryLogger.__init__
-    canonical_history_dir = os.path.join(storage_dir, "history")
-    os.makedirs(canonical_history_dir, exist_ok=True)
-
-    def patched_history_init(
-        self, log_dir: str = "~/.config/colab-cli/history", *args, **kwargs
+    Android has no OS keyring; a headless Linux host has no session bus, so
+    SecretService cannot work there either. Both use a file in app storage —
+    the same private directory that held token.json before, now behind the
+    keyring API the CLI itself uses. Desktop keeps the OS keyring.
+    """
+    if _is_android() or (
+        sys.platform.startswith("linux")
+        and not os.environ.get("DBUS_SESSION_BUS_ADDRESS")
     ):
-        if (
-            not log_dir
-            or log_dir == "~/.config/colab-cli/history"
-            or log_dir == os.path.expanduser("~/.config/colab-cli/history")
-        ):
-            log_dir = canonical_history_dir
-        original_history_init(self, log_dir, *args, **kwargs)
-
-    colab_cli.history.HistoryLogger.__init__ = patched_history_init
-
-    # Override SettingsStore and StateStore default paths
-    colab_cli.state.SettingsStore.__init__.__defaults__ = (
-        os.path.join(storage_dir, "settings.json"),
-    )
-    colab_cli.state.StateStore.__init__.__defaults__ = (
-        os.path.join(storage_dir, "sessions.json"),
-    )
-
-    def patched_setup_logging(log_to_stderr: bool):
-        import logging
-        import sys
-
-        log_format = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-        logger = logging.getLogger()
-        logger.setLevel(logging.DEBUG)
-
-        has_mem = False
-        for handler in logger.handlers:
-            if isinstance(handler, MemoryLogHandler):
-                has_mem = True
-                break
-        if not has_mem:
-            mem_handler = MemoryLogHandler()
-            mem_handler.setFormatter(logging.Formatter(log_format))
-            logger.addHandler(mem_handler)
-
-        # Check if already added to avoid duplicates
-        has_file = False
-        for handler in logger.handlers:
-            if isinstance(handler, logging.FileHandler):
-                has_file = True
-                break
-        if not has_file:
-            log_path = os.path.join(storage_dir, "colab.log")
-            # Simple log rotation: keep last 5 MB before rolling
-            _MAX_LOG_BYTES = 5 * 1024 * 1024
-            if os.path.exists(log_path) and os.path.getsize(log_path) >= _MAX_LOG_BYTES:
-                rotated = log_path + ".1"
-                try:
-                    os.replace(log_path, rotated)
-                except OSError:
-                    pass
-            file_handler = logging.FileHandler(log_path)
-            file_handler.setFormatter(logging.Formatter(log_format))
-            logger.addHandler(file_handler)
-
-        if log_to_stderr:
-            has_stream = False
-            for handler in logger.handlers:
-                if (
-                    isinstance(handler, logging.StreamHandler)
-                    and handler.stream == sys.stderr
-                ):
-                    has_stream = True
-                    break
-            if not has_stream:
-                stream_handler = logging.StreamHandler(sys.stderr)
-                stream_handler.setFormatter(logging.Formatter(log_format))
-                logger.addHandler(stream_handler)
-
-    colab_cli.common.setup_logging = patched_setup_logging
-
-    # 3. Defensive patches to eliminate write() str vs bytes TypeErrors when streams or files
-    # are wrapped by rich.file_proxy.FileProxy or colab_cli _LockedFileStore.
+        _use_file_keyring(storage_dir)
+        return
     try:
-        from rich.file_proxy import FileProxy
+        import keyring
+        from keyring.backends.fail import Keyring as FailKeyring
 
-        _orig_fp_write = FileProxy.write
+        if isinstance(keyring.get_keyring(), FailKeyring):
+            _use_file_keyring(storage_dir)
+    except Exception:
+        logger.warning("No OS keyring backend; using app storage", exc_info=True)
+        _use_file_keyring(storage_dir)
 
-        def patched_fp_write(self, text):
-            if isinstance(text, bytes):
-                text = text.decode("utf-8", errors="ignore")
-            elif not isinstance(text, str):
-                text = str(text)
-            return _orig_fp_write(self, text)
 
-        FileProxy.write = patched_fp_write
+def migrate_legacy_token(storage_dir: str) -> None:
+    """Move a pre-keyring ``token.json`` into the keyring, once.
+
+    The CLI's ``get_credentials`` reads the same ``google-colab-cli`` entry,
+    so the migration keeps existing users signed in across the upgrade.
+    """
+    path = os.path.join(storage_dir, "token.json")
+    if not os.path.exists(path):
+        return
+    try:
+        import keyring
+        from colab_cli.auth import KEYRING_SERVICE_NAME, KEYRING_USERNAME
+
+        existing = keyring.get_password(KEYRING_SERVICE_NAME, KEYRING_USERNAME)
+        if existing:
+            # Another account (e.g. the CLI's) already owns the entry. Never
+            # overwrite it or delete the file — the user decides.
+            logger.info("Keyring already has a token; leaving token.json in place")
+            return
+        with open(path, encoding="utf-8") as handle:
+            token_json = handle.read().strip()
+        if token_json:
+            try:
+                data = json.loads(token_json)
+            except ValueError:
+                data = None
+            required = ("client_id", "client_secret", "refresh_token")
+            if not isinstance(data, dict) or not all(
+                data.get(field) for field in required
+            ):
+                logger.warning(
+                    "Legacy token.json is not a usable OAuth token; "
+                    "leaving it in place"
+                )
+                return
+            # Re-check right before the write: the user may have signed in
+            # while this migration thread was blocked in the keyring.
+            if keyring.get_password(KEYRING_SERVICE_NAME, KEYRING_USERNAME):
+                logger.info(
+                    "Keyring gained a token during migration; keeping it"
+                )
+                return
+            keyring.set_password(KEYRING_SERVICE_NAME, KEYRING_USERNAME, token_json)
+            logger.info("Migrated token.json into the keyring")
+        os.remove(path)
+    except Exception:
+        # Keep the file: the next start retries the migration.
+        logger.warning("Could not migrate token.json into the keyring", exc_info=True)
+
+
+def _install_wsgiref_shim() -> None:
+    """Provide the stdlib modules google_auth_oauthlib imports.
+
+    Flet's Android Python strips ``wsgiref``; the OAuth flow never starts a
+    local server on Android, so empty modules are enough for the import chain.
+    On desktop the real package is used — never shadow the stdlib.
+    """
+    try:
+        import wsgiref.simple_server
+
+        return
     except ImportError:
         pass
+    wsgiref = types.ModuleType("wsgiref")
+    sys.modules["wsgiref"] = wsgiref
 
-    try:
-        from colab_cli.state import _LockedFileStore
+    wsgiref_util = types.ModuleType("wsgiref.util")
+    sys.modules["wsgiref.util"] = wsgiref_util
+    wsgiref_util.request_uri = lambda *a, **k: ""
+    wsgiref.util = wsgiref_util
 
-        _orig_write_data = _LockedFileStore._write_data
+    wsgiref_simple_server = types.ModuleType("wsgiref.simple_server")
+    sys.modules["wsgiref.simple_server"] = wsgiref_simple_server
 
-        def patched_write_data(self, f, data):
-            if isinstance(data, bytes):
-                data = data.decode("utf-8", errors="ignore")
-            elif not isinstance(data, str):
-                data = str(data)
-            return _orig_write_data(self, f, data)
+    class MockWSGIRequestHandler:
+        pass
 
-        _LockedFileStore._write_data = patched_write_data
-    except Exception:
-        logger.exception("Suppressed exception")
+    class MockWSGIServer:
+        allow_reuse_address = False
+
+    wsgiref_simple_server.WSGIRequestHandler = MockWSGIRequestHandler
+    wsgiref_simple_server.WSGIServer = MockWSGIServer
+    wsgiref_simple_server.make_server = lambda *a, **k: None
+    wsgiref.simple_server = wsgiref_simple_server
+
+
+def apply_storage_patches():
+    """Prepare app storage, the keyring backend, and mobile shims."""
+    storage_dir = resolve_storage_dir()
+    os.makedirs(storage_dir, exist_ok=True)
+
+    _install_wsgiref_shim()
+    configure_keyring(storage_dir)
+    # migrate_legacy_token() runs after the first frame: a locked OS keyring
+    # can block, and boot must not wait on it.

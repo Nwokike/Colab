@@ -102,7 +102,10 @@ def build_execution_section(page: ft.Page, state, services) -> ft.Column:
                                 ft.Dropdown(
                                     value=str(state.default_timeout),
                                     options=[
-                                        ft.dropdown.Option(str(t), f"{t}s")
+                                        ft.DropdownOption(
+                                            str(t),
+                                            "No limit" if t == 0 else f"{t}s",
+                                        )
                                         for t in constants.TIMEOUT_OPTIONS
                                     ],
                                     width=tokens.INPUT_WIDTH_SM,
@@ -144,10 +147,10 @@ def build_execution_section(page: ft.Page, state, services) -> ft.Column:
                                 ft.Dropdown(
                                     value=state.default_log_format,
                                     options=[
-                                        ft.dropdown.Option("ipynb", ".ipynb"),
-                                        ft.dropdown.Option("md", ".md"),
-                                        ft.dropdown.Option("jsonl", ".jsonl"),
-                                        ft.dropdown.Option("txt", ".txt"),
+                                        ft.DropdownOption("ipynb", ".ipynb"),
+                                        ft.DropdownOption("md", ".md"),
+                                        ft.DropdownOption("jsonl", ".jsonl"),
+                                        ft.DropdownOption("txt", ".txt"),
                                     ],
                                     width=tokens.INPUT_WIDTH_SM,
                                     border=ft.OutlineInputBorder(

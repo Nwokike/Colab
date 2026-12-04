@@ -45,3 +45,6 @@ scratch_*.py
 
 # throwaway debug logs
 settings-debug.log
+
+# Local agent/share artifacts
+.zcode-share/

@@ -8,9 +8,19 @@ import sys
 from types import SimpleNamespace as NS
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 sys.path.insert(0, "src")
 
 from services.colab import session_ops
+
+
+@pytest.fixture(autouse=True)
+def history(monkeypatch):
+    """Keep session_ops away from the real HistoryLogger on disk."""
+    hist = MagicMock()
+    monkeypatch.setattr(session_ops, "history_logger", lambda: hist)
+    return hist
 
 
 def _proxy(token="tok-old", url="https://8080-m-s-abc.example.dev"):
@@ -77,7 +87,6 @@ def _make_state(store, assignments):
     st.sync_sessions = MagicMock(return_value=(store.list(), assignments))
     st.client = MagicMock()
     st.client.list_assignments = MagicMock(return_value=assignments)
-    st.history = MagicMock()
     # GUI-safe wrapper path: load_session_fresh -> get_session(ignore_missing...).
     st.get_session = MagicMock(
         side_effect=lambda name, ignore_missing_session=False: store.get(name)
@@ -319,7 +328,7 @@ def test_resolve_assign_shape_mapping():
     assert resolve_assign_shape(Accelerator.NONE) is None
 
 
-def test_new_session_high_mem_persists_shape_and_history():
+def test_new_session_high_mem_persists_shape_and_history(history):
     """Creation with high_mem=True passes shape=HIGH_RAM, persists
     machine_shape, and logs it in session_created."""
     import uuid
@@ -352,7 +361,7 @@ def test_new_session_high_mem_persists_shape_and_history():
     assert store.sessions["s2"].machine_shape == "HIGH_RAM"
     assert result["machine_shape"] == "HIGH_RAM"
     logged = [
-        c for c in st.history.log_event.call_args_list if c.args[1] == "session_created"
+        c for c in history.log_event.call_args_list if c.args[1] == "session_created"
     ]
     assert logged and logged[0].args[2]["machine_shape"] == "HIGH_RAM"
 

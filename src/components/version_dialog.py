@@ -19,6 +19,7 @@ import flet as ft
 
 from core.changelog import notes_for
 from core.constants import APP_VERSION, ERR_NETWORK, GITHUB_RELEASES_URL
+from core.markdown_safe import safe_markdown
 from core.notifications import show_notification
 from core.state import state
 from core.theme import AppColors
@@ -146,7 +147,7 @@ def show_version_dialog(page: ft.Page, update_data: dict | None = None):
                 ),
                 ft.Text("What's New:", size=13, weight=ft.FontWeight.W_600),
                 ft.Container(
-                    content=ft.Markdown(
+                    content=safe_markdown(
                         data.get("release_notes", ""),
                         selectable=True,
                         extension_set=ft.MarkdownExtensionSet.GITHUB_WEB,
@@ -170,7 +171,7 @@ def show_version_dialog(page: ft.Page, update_data: dict | None = None):
                 ft.Text(f"✓ Latest version · v{APP_VERSION}", size=13),
                 ft.Text("What's New:", size=13, weight=ft.FontWeight.W_600),
                 ft.Container(
-                    content=ft.Markdown(
+                    content=safe_markdown(
                         notes_for(APP_VERSION),
                         selectable=True,
                         extension_set=ft.MarkdownExtensionSet.GITHUB_WEB,

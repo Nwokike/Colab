@@ -1220,41 +1220,6 @@ def test_two_batches_report_different_call_ids():
     assert kani_backend.call_id() == "", kani_backend.call_id()
 
 
-# ── thinking depth ──────────────────────────────────────────────────────────
-
-
-def test_auto_sends_no_reasoning_effort_at_all():
-    """`auto` must leave the gateway's own default in force, not pick for it.
-
-    Both references do the same (`DDGS/src/services/chat_agent.py:512-515`):
-    the depth is a hint the gateway understands better than we do, so "auto"
-    means the parameter is absent rather than a value we invented.
-    """
-    from core.state import state
-    from services.kani_backend import _thinking_depth
-
-    for value in ("auto", "", "AUTO", "  auto  "):
-        state.ai_thinking = value
-        assert _thinking_depth() is None, value
-
-
-def test_a_real_depth_is_passed_through():
-    from core.state import state
-    from services.kani_backend import _thinking_depth
-
-    for value in ("minimal", "low", "medium", "high"):
-        state.ai_thinking = value
-        assert _thinking_depth() == value
-
-
-def test_an_unknown_depth_is_ignored_rather_than_sent():
-    """A saved value from a newer build must not reach a router that may reject it."""
-    from core.state import state
-    from services.kani_backend import _thinking_depth
-
-    for value in ("xhigh", "deep", "42", "high;rm -rf"):
-        state.ai_thinking = value
-        assert _thinking_depth() is None, value
 
 
 def test_tool_call_failure_returns_function_result_not_bare_str():
@@ -1340,3 +1305,37 @@ def test_invalid_json_escapes_in_tool_arguments_are_repaired():
     # the call went through with the repaired arguments: \d -> \\d -> \d
     assert seen["source"] == "re.match(a" + chr(92) + "db)"
     assert result.message.role.value == "function"
+
+
+def test_unanswered_tool_calls_are_dropped_from_carried_history():
+    """A candidate that dies mid-tool-round leaves an assistant tool-call
+    message with no FUNCTION result. Carrying it to the next candidate makes
+    kani's EnsureBoundFunctionCalls raise PromptError; the sanitizer must drop
+    only that call and leave a complete round untouched."""
+    from kani.exceptions import PromptError
+    from kani.models import ChatMessage, ChatRole, FunctionCall, ToolCall
+    from kani.prompts.steps import EnsureBoundFunctionCalls
+
+    from services import kani_backend
+
+    call = ToolCall(
+        id="call_1",
+        type="function",
+        function=FunctionCall(name="x", arguments="{}"),
+    )
+    assistant_with_call = ChatMessage(
+        role=ChatRole.ASSISTANT, content="", tool_calls=[call]
+    )
+    result = ChatMessage.function("x", "ok", tool_call_id="call_1")
+    next_user = ChatMessage.user("continue")
+
+    orphan = [assistant_with_call, next_user]
+    with pytest.raises(PromptError):
+        EnsureBoundFunctionCalls().execute(list(orphan), [])
+
+    cleaned = kani_backend._drop_unanswered_tool_calls(list(orphan))
+    assert cleaned == [next_user]
+    EnsureBoundFunctionCalls().execute(list(cleaned), [])
+
+    complete = [assistant_with_call, result]
+    assert kani_backend._drop_unanswered_tool_calls(list(complete)) == complete

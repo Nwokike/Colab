@@ -11,7 +11,7 @@ import logging
 
 import flet as ft
 
-from core import constants, tokens
+from core import tokens
 from core.styles import glass_card, section_header, tip_text
 from services import ai_credits
 
@@ -248,41 +248,6 @@ def build_ai_section(page: ft.Page, state, services) -> ft.Column:
         font_family="monospace",
     )
 
-    # How hard the model thinks before answering. Both DDGS and lm-router expose
-    # this dropdown with these exact options; "auto" sends no `reasoning_effort`
-    # at all, so the gateway's own default applies.
-    async def _save_thinking(value: str):
-        depth = str(value or "auto").strip().lower()
-        if depth not in constants.THINKING_DEPTHS:
-            depth = "auto"
-        state.ai_thinking = depth
-        storage = getattr(services, "storage", None)
-        if storage is not None:
-            await storage.set(constants.STORAGE_AI_THINKING, depth)
-
-    thinking_dropdown = ft.Dropdown(
-        value=str(getattr(state, "ai_thinking", "auto") or "auto"),
-        options=[
-            ft.DropdownOption(
-                key=depth,
-                text={
-                    "auto": "Auto (the router decides)",
-                    "minimal": "Minimal",
-                    "low": "Low",
-                    "medium": "Medium",
-                    "high": "High",
-                }[depth],
-            )
-            for depth in constants.THINKING_DEPTHS
-        ],
-        width=220,
-        text_size=tokens.FONT_SM,
-        border=ft.OutlineInputBorder(border_radius=tokens.RADIUS_MD),
-        # `on_select`, not `on_change`: flet 1.0's Dropdown renamed it
-        # (`controls/material/dropdown.py:226`).
-        on_select=lambda e: page.run_task(_save_thinking, e.control.value),
-    )
-
     def _pick_model(pg, st, svcs):
         from components.model_picker import show_model_picker
 
@@ -323,15 +288,6 @@ def build_ai_section(page: ft.Page, state, services) -> ft.Column:
             glass_card(
                 ft.Column(
                     controls=[
-                        ft.Divider(height=tokens.SPACE_SM),
-                        _row(
-                            "Thinking",
-                            "How hard the model thinks before it answers. "
-                            "Deeper thinking takes longer and shows more in the "
-                            "chat.",
-                            trailing=thinking_dropdown,
-                            icon=ft.Icons.PSYCHOLOGY_ROUNDED,
-                        ),
                         ft.Divider(height=tokens.SPACE_SM),
                         _row(
                             "Router",

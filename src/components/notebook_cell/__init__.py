@@ -18,8 +18,13 @@ from components.notebook_cell.actions import (
     copy_output,
     make_actions_row,
 )
-from components.notebook_cell.output import parse_outputs_to_controls
+from components.notebook_cell.output import (
+    output_has_image,
+    output_panel_height,
+    parse_outputs_to_controls,
+)
 from core import tokens
+from core.markdown_safe import safe_markdown
 from core.theme import AppColors
 from services.cell_ai import looks_like_error
 
@@ -245,7 +250,7 @@ def NotebookCell(
                     ft.GestureDetector(
                         on_tap=lambda e: setattr(cell, "is_editing", True),
                         content=ft.Container(
-                            content=ft.Markdown(
+                            content=safe_markdown(
                                 value=cell.source,
                                 extension_set=ft.MarkdownExtensionSet.GITHUB_WEB,
                                 selectable=True,
@@ -303,14 +308,14 @@ def NotebookCell(
             outs = list(cell.outputs)
             if len(outs) <= cache["count"] and cache["rev"] != -1:
                 # Cleared, truncated, or capped rotation — full re-parse
-                cache["controls"] = parse_outputs_to_controls(outs)[:1000]
+                cache["controls"] = parse_outputs_to_controls(outs, page)[:1000]
                 cache["count"] = len(outs)
             else:
                 new_entries = outs[cache["count"] :]
                 room = 1000 - len(cache["controls"])
                 if new_entries and room > 0:
                     cache["controls"].extend(
-                        parse_outputs_to_controls(new_entries)[:room]
+                        parse_outputs_to_controls(new_entries, page)[:room]
                     )
                 cache["count"] = len(outs)
             cache["rev"] = cell.outputs_rev
@@ -322,19 +327,9 @@ def NotebookCell(
 
     output_controls = _get_output_controls()
 
-    # Dynamic height for compact output boxes (legacy behavior: 36..220px).
-    # The ANSI parser emits ft.Text(spans=...) with value=None, so count
-    # newlines across the spans' text instead of ctrl.value.
-    line_count = 0
-    for ctrl in output_controls:
-        text = getattr(ctrl, "value", "") or ""
-        if not text:
-            text = "".join(
-                getattr(span, "text", "") or ""
-                for span in (getattr(ctrl, "spans", None) or [])
-            )
-        line_count += max(text.count("\n") + 1, 1)
-    calc_height = min(max(line_count * 20 + 16, 36), 220) if output_controls else None
+    # Shared with the assistant's step panel: text stays compact, figures get
+    # enough room to be legible.
+    calc_height = output_panel_height(output_controls)
 
     output_actions = ft.Row(
         controls=[
@@ -406,7 +401,9 @@ def NotebookCell(
                 ft.ListView(
                     controls=output_controls,
                     spacing=tokens.SPACE_XXS,
-                    auto_scroll=True,
+                    # A figure must start at its top; auto-scroll is for
+                    # streaming text, and it pinned tall images to the bottom.
+                    auto_scroll=not output_has_image(output_controls),
                     height=calc_height,
                     expand=False,
                 ),

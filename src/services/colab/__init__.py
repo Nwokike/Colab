@@ -19,6 +19,7 @@ class ColabService:
         self._cli_available = False
         self._cli_state = None
         self._cancel_event = threading.Event()
+        self._active_runtime = None
         self.default_stdin_hook: Callable | None = None
 
     @property
@@ -113,6 +114,7 @@ class ColabService:
         intercept_oauth: bool = True,
         stdin_hook: Callable | None = None,
         env: dict | None = None,
+        interactive: bool = False,
     ) -> dict:
         from services.colab.execution import exec_code_impl
 
@@ -126,6 +128,7 @@ class ColabService:
             intercept_oauth,
             stdin_hook,
             env,
+            interactive,
         )
 
     def create_terminal_ws_url(
@@ -294,6 +297,22 @@ class ColabService:
 
     def cancel(self):
         self._cancel_event.set()
+        runtime = self._active_runtime
+        # Only interrupt an already-connected kernel: reading
+        # `runtime.kernel_client` would start a new connection here.
+        client = getattr(runtime, "_kernel_client", None) if runtime else None
+        if client is not None:
+            # A cell blocked in a silent computation never reaches the output
+            # hook, so the browser-side flag alone cannot stop it. Interrupt
+            # off the UI loop: `interrupt()` is a blocking HTTP call with a
+            # 10 s timeout.
+            def _interrupt() -> None:
+                try:
+                    client.interrupt()
+                except Exception:
+                    logger.warning("Kernel interrupt failed", exc_info=True)
+
+            threading.Thread(target=_interrupt, daemon=True).start()
 
     def _resolve_session(self, st) -> str:
         from services.colab.session_ops import _store_call

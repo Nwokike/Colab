@@ -4,10 +4,8 @@ Upstream's `colab_cli/commands/run.py` reads the file, strips the shebang, and
 prepends a short prelude before sending the whole body as one ``execute_code``
 call. This module reproduces that shape.
 
-Deliberately NOT importing the upstream helpers: `colab_cli.commands.execution`
-pulls in `colab_cli.console`, which imports POSIX-only ``termios`` and crashes
-on Windows — the same reason `services/colab/execution.py` documents. The rules
-below mirror upstream exactly.
+The upstream command is a Typer CLI entry point; the app sends the same payload
+through the SDK. The rules below mirror upstream exactly.
 """
 
 from __future__ import annotations

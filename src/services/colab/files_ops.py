@@ -2,6 +2,8 @@ import asyncio
 import logging
 from collections.abc import Callable
 
+from services.colab.cli_state import history_logger
+
 logger = logging.getLogger("colab_files_ops")
 
 
@@ -69,7 +71,7 @@ async def ls_impl(
 
         client = ContentsClient(s)
         data = client.list_dir(norm_path)
-        st.history.log_event(name, "file_operation", {"op": "ls", "path": norm_path})
+        history_logger().log_event(name, "file_operation", {"op": "ls", "path": norm_path})
 
         if data.get("type") == "directory":
             items = data.get("content", [])
@@ -124,7 +126,7 @@ async def upload_impl(
 
         client = ContentsClient(s)
         client.upload(local_path, norm_remote)
-        st.history.log_event(
+        history_logger().log_event(
             name,
             "file_operation",
             {
@@ -167,7 +169,7 @@ async def download_impl(
 
         client = ContentsClient(s)
         client.download(norm_remote, local_path)
-        st.history.log_event(
+        history_logger().log_event(
             name,
             "file_operation",
             {
@@ -298,7 +300,7 @@ async def rm_impl(
 
         client = ContentsClient(s)
         client.rm(norm_path)
-        st.history.log_event(name, "file_operation", {"op": "rm", "path": norm_path})
+        history_logger().log_event(name, "file_operation", {"op": "rm", "path": norm_path})
         return True
 
     return await _run_with_token_heal(

@@ -31,6 +31,7 @@ import flet as ft
 from components.ai_step_output import build_ai_step_output
 from components.model_pill import build_model_pill
 from core import tokens
+from core.markdown_safe import safe_markdown
 from core.styles import tip_text
 from core.theme import AppColors, brand_color
 
@@ -1065,26 +1066,6 @@ class ChatSession:
         except Exception:
             logger.debug("reveal_cell failed", exc_info=True)
 
-    def _copy_step_output(self, outputs: list) -> None:
-        """Copy step output to clipboard."""
-        if not outputs:
-            return
-        # Flatten outputs to text
-        text_parts = []
-        for out in outputs:
-            if out.get("type") == "stream":
-                text_parts.append(out.get("text", ""))
-            elif out.get("type") == "error":
-                text_parts.append("\n".join(out.get("traceback", [])))
-            elif out.get("type") in ("execute_result", "display_data"):
-                data = out.get("data", {})
-                if "text/plain" in data:
-                    text_parts.append(data["text/plain"])
-        text = "\n".join(text_parts)
-        if text:
-            import flet as ft
-            ft.Page.set_clipboard(text)
-
     # ── emit ───────────────────────────────────────────────────────────────
 
     def _emit(self, event: str, data: dict) -> None:
@@ -1467,7 +1448,7 @@ class ChatSession:
                 )
             else:
                 kids.append(
-                    ft.Markdown(
+                    safe_markdown(
                         turn["text"],
                         selectable=True,
                         extension_set=ft.MarkdownExtensionSet.GITHUB_WEB,

@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import threading
+import time
 
 import flet as ft
 
@@ -9,7 +10,9 @@ from core import tokens
 logger = logging.getLogger("stdin_hook")
 
 
-def show_stdin_dialog(page: ft.Page, prompt, snack_func=None, **kwargs):
+def show_stdin_dialog(
+    page: ft.Page, prompt, snack_func=None, cancel_event=None, **kwargs
+):
     """Interactive dialog for kernel/GCP OAuth stdin requests."""
     input_event = threading.Event()
     user_input = {"value": ""}
@@ -171,16 +174,43 @@ def show_stdin_dialog(page: ft.Page, prompt, snack_func=None, **kwargs):
     )
 
     async def _show():
+        if cancel_event is not None and cancel_event.is_set():
+            return
         page.show_dialog(dialog)
         await asyncio.sleep(0)
         page.update()
 
+    if cancel_event is not None and cancel_event.is_set():
+        return ""
     page.run_task(_show)
-    input_event.wait(timeout=300)
+    # Wait in short slices so Stop can close the dialog and unblock the
+    # execution thread; a plain 300 s wait made Cancel ineffective.
+    deadline = time.monotonic() + 300
+    while not input_event.is_set():
+        if cancel_event is not None and cancel_event.is_set():
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        input_event.wait(min(0.25, remaining))
+    if not input_event.is_set():
+        try:
+            dialog.open = False
+            page.update()
+        except Exception:
+            logger.debug("Could not close stdin dialog", exc_info=True)
+        return ""
     return user_input["value"]
 
 
 def setup_global_stdin_hook(page: ft.Page, colab_service, snack_func):
     colab_service.default_stdin_hook = lambda prompt, *args, **kwargs: (
-        show_stdin_dialog(page, prompt, snack_func, *args, **kwargs)
+        show_stdin_dialog(
+            page,
+            prompt,
+            snack_func,
+            *args,
+            cancel_event=getattr(colab_service, "_cancel_event", None),
+            **kwargs,
+        )
     )

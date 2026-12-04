@@ -108,8 +108,10 @@ visible in the others.
 - Cells you write are the user's to edit. Prefer short, single-purpose cells
   over one large block, and say in one line what each cell does.
 - **Outputs are text plus images.** A `display_data` output may carry
-  `image/png`; you can read it. Tracebacks arrive as `error` with a `traceback`
-  list — quote the last line, which is the exception itself.
+  `image/png`. You cannot see the pixels; the app renders the figure for the
+  user and the text you receive carries `[plot]`. Say that the chart is shown.
+  Tracebacks arrive as `error` with a `traceback` list — quote the last line,
+  which is the exception itself.
 - A cell's output is only as fresh as its last run. After `restart_kernel`
   every variable is gone, so re-check rather than trusting an old output.
 
@@ -118,9 +120,8 @@ visible in the others.
 - **`gcloud` or any ADC/gcloud credential command.** Auth is oauth2 here.
 - **`clear_output()`** or `from IPython.display import clear_output`. It is not
   supported in this app and will silently do nothing.
-- **`import colab_cli.commands.execution`** (or anything importing
-  `colab_cli.console`). It pulls in POSIX-only `termios` and crashes on
-  Windows.
+- **`import colab_cli.commands.execution`** from cell code. The CLI is the
+  app's own dependency, not part of the remote kernel.
 - **Drive mount or GCP auth as scripted code.** Both open an interactive
   dialog the user must complete in the app. Never try to script them — tell
   the user to tap the button.

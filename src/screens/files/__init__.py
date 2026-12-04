@@ -12,6 +12,7 @@ from components.banner_ad import pooled_banner_ad
 from components.file_item import build_file_item
 from components.shortcuts_help import open_shortcuts_help
 from core import tokens
+from core.markdown_safe import safe_markdown
 from core.notifications import show_notification
 from core.shortcuts import Binding, shortcuts_router
 from core.theme import adaptive_glass_bg, adaptive_glass_border
@@ -334,7 +335,7 @@ def FilesScreen(session_name: str) -> ft.Control:
                     spacing=tokens.SPACE_SM,
                 ),
                 content=ft.Container(
-                    content=ft.Markdown(
+                    content=safe_markdown(
                         answer,
                         selectable=True,
                         extension_set=ft.MarkdownExtensionSet.GITHUB_WEB,

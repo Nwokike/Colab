@@ -47,7 +47,7 @@ import openai
 from kani import AIFunction, ChatMessage, Kani
 from kani.engines.base import BaseCompletion
 from kani.engines.openai import OpenAIEngine
-from kani.exceptions import FunctionCallException
+from kani.exceptions import FunctionCallException, PromptError
 from kani.internal import FunctionCallResult
 from kani.models import ChatRole
 
@@ -162,9 +162,11 @@ def tool_specs(
                 else:
                     text = await run(**kwargs)
                 # Tools that produce rich output return json {"text","outputs"};
-                # split it so the step row gets a clean label AND the outputs.
+                # split it so the step row gets the outputs, and give kani
+                # ONLY the clean text — image outputs carry base64 that would
+                # otherwise burn tens of thousands of prompt tokens.
                 payload["result"], payload["outputs"] = _split_tool_result(text)
-                return text
+                return payload["result"]
             except Exception as ex:
                 # A tool body that raises would reach kani as a
                 # WrappedCallException, and kani would put its own error text
@@ -342,6 +344,49 @@ class DDGSKani(Kani):
 ColabShellKani = DDGSKani
 
 
+def _drop_unanswered_tool_calls(messages: list[ChatMessage]) -> list[ChatMessage]:
+    """Remove assistant tool-call messages whose results never landed.
+
+    A candidate can die after the model requested tools but before kani
+    appended the FUNCTION results (a stream failure in the following round, a
+    timeout, a provider error). Carrying that transcript to the next candidate
+    makes kani's ``EnsureBoundFunctionCalls`` raise:
+
+        PromptError: Encountered a 'assistant' message but expected a FUNCTION
+        message to satisfy the pending tool call(s)
+
+    which used to end the whole turn. Dropping only the unanswered call leaves
+    every valid tool round intact.
+    """
+    requested: list[str] = []
+    resolved: set[str] = set()
+    for msg in messages:
+        if msg.role == ChatRole.ASSISTANT and msg.tool_calls:
+            requested.extend(tc.id for tc in msg.tool_calls)
+        elif msg.role == ChatRole.FUNCTION and msg.tool_call_id:
+            resolved.add(msg.tool_call_id)
+    pending = set(requested) - resolved
+    if not pending:
+        return messages
+
+    cleaned: list[ChatMessage] = []
+    for msg in messages:
+        if (
+            msg.role == ChatRole.ASSISTANT
+            and msg.tool_calls
+            and any(tc.id in pending for tc in msg.tool_calls)
+        ):
+            continue
+        if msg.role == ChatRole.FUNCTION and msg.tool_call_id in pending:
+            continue
+        cleaned.append(msg)
+    logger.info(
+        "AI: dropped %d unanswered tool call(s) from the carried transcript",
+        len(pending),
+    )
+    return cleaned
+
+
 def _chat_messages(items: list[dict], *, limit: int | None = None) -> list[ChatMessage]:
     """OpenAI-dict transcript -> kani messages."""
     out: list[ChatMessage] = []
@@ -434,6 +479,14 @@ def _map_failure(exc: BaseException, *, delivered: bool) -> Exception:
 
     if isinstance(exc, (AIUnavailable, AIMidStream, RouterModelFailed)):
         return exc
+    if isinstance(exc, PromptError):
+        # The transcript itself was invalid (an unanswered tool call). The
+        # carry-forward sanitizer above normally prevents this; if anything
+        # else produces it, say so plainly instead of leaking "prompt error".
+        return AIUnavailable(
+            "The assistant's conversation got out of sync. Start a new chat "
+            "and retry."
+        )
     if isinstance(exc, openai.APIStatusError):
         if exc.status_code == 429:
             return RouterModelFailed(
@@ -562,7 +615,7 @@ async def run_turn(
         kani = ColabShellKani(
             engine,
             system_prompt=system_prompt or None,
-            chat_history=list(history_msgs),
+            chat_history=_drop_unanswered_tool_calls(list(history_msgs)),
             functions=None if at_cap else functions,
             # One attempt only. A higher number lets kani spend another model
             # round re-asking after a tool error, which is a billable step the
@@ -588,11 +641,6 @@ async def run_turn(
                 # answer.
                 max_function_rounds=max_rounds,
                 max_tokens=max_tokens,
-                # Absent under "auto", so the gateway decides. A depth the
-                # router does not know is ignored upstream rather than fatal.
-                **(
-                    {"reasoning_effort": _thinking_depth()} if _thinking_depth() else {}
-                ),
             ):
                 if _stopped():
                     break
@@ -690,6 +738,10 @@ async def run_turn(
         except asyncio.CancelledError:
             raise
         except BaseException as exc:
+            # A failure during a tool round leaves an assistant message with
+            # pending tool calls in kani's history. Never hand that orphan to
+            # the next candidate: kani rejects it before making a request.
+            history_msgs = _drop_unanswered_tool_calls(list(kani.chat_history))
             delivered = bool("".join(round_parts).strip())
             mapped = _map_failure(exc, delivered=delivered)
             if isinstance(mapped, AIMidStream):
@@ -752,23 +804,3 @@ def _model_name() -> str:
     from core.state import state
 
     return str(getattr(state, "ai_model", "") or "").strip()
-
-
-def _thinking_depth() -> str | None:
-    """The reading depth to ask for, or None to leave the router's own.
-
-    Read live, like the model name, so a Settings change applies to the next
-    turn without threading another parameter through three layers.
-
-    "auto" returns None on purpose: the request then carries no
-    `reasoning_effort` at all and the gateway decides, which is what both
-    reference apps do (`DDGS/src/services/chat_agent.py:512-515`).
-    """
-    from core.state import state
-
-    depth = str(getattr(state, "ai_thinking", "auto") or "auto").strip().lower()
-    if depth in ("", "auto"):
-        return None
-    from core.constants import THINKING_DEPTHS
-
-    return depth if depth in THINKING_DEPTHS else None

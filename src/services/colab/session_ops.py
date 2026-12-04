@@ -3,6 +3,8 @@ import logging
 import threading
 from datetime import UTC, datetime, timedelta
 
+from services.colab.cli_state import history_logger
+
 logger = logging.getLogger("colab_session_ops")
 
 _TOKEN_REFRESH_MARGIN = timedelta(minutes=5)
@@ -28,29 +30,15 @@ class SessionEndedError(RuntimeError):
         self.session_name = session_name
 
 
-_CLI_STATE = None
-_CLI_STATE_CLASS = None
-
-
 def _cli_state(auth_method: str = "oauth2"):
-    """The shared colab_cli ``State`` with the auth provider set.
+    """The shared, configured colab_cli ``State``.
 
-    Creating ``State()`` per call bypassed the singleton's cached client,
-    stores and history logger (audit dep-03 #24/#25); this builds it once
-    and reuses it. The cache is keyed on the ``State`` class object so tests
-    that patch ``colab_cli.common.State`` still get their fake.
+    ``cli_state.get_state`` owns construction, app paths and the auth
+    provider; this name is kept because call sites and tests use it.
     """
-    global _CLI_STATE, _CLI_STATE_CLASS
-    from colab_cli.auth import AuthProvider
-    from colab_cli.common import State
+    from services.colab.cli_state import get_state
 
-    if _CLI_STATE is None or _CLI_STATE_CLASS is not State:
-        _CLI_STATE = State()
-        _CLI_STATE_CLASS = State
-    _CLI_STATE.auth_provider = (
-        AuthProvider.ADC if auth_method == "adc" else AuthProvider.OAUTH2
-    )
-    return _CLI_STATE
+    return get_state(auth_method)
 
 
 # The shared State's store holds ONE filelock.ReadWriteLock, which pins write
@@ -81,6 +69,24 @@ def _store_remove(st,  name: str) -> bool:
     except Exception:
         logger.exception("store.remove(%s) failed; keeping local record", name)
         return False
+
+
+def _connect_url(endpoint: str) -> str:
+    """`colab url`: attach the Colab frontend to THIS runtime.
+
+    Both the ``dbu`` query and the ``datalabBackendUrl`` fragment are emitted
+    (the frontend checks them before /tun/m/assign), mirroring upstream
+    ``colab_cli/commands/utility.py``.
+    """
+    from urllib.parse import quote
+
+    host = "https://colab.research.google.com"
+    backend_path = f"/tun/m/{endpoint}"
+    return (
+        f"{host}/notebooks/empty.ipynb"
+        f"?dbu={quote(backend_path, safe='')}"
+        f"#datalabBackendUrl={host}{backend_path}"
+    )
 
 
 def _unverified_sessions(local_sessions: dict) -> list[dict]:
@@ -229,7 +235,7 @@ async def new_session_impl(
         )
 
         _store_call(st.store.add, s)
-        st.history.log_event(
+        history_logger().log_event(
             session_name,
             "session_created",
             {
@@ -474,7 +480,7 @@ async def stop_session_impl(
             logger.exception("Suppressed exception")
         st.client.unassign(s.endpoint)
         _store_remove(st, session_name)
-        st.history.log_event(session_name, "session_terminated", {"reason": reason})
+        history_logger().log_event(session_name, "session_terminated", {"reason": reason})
         return True
 
     return await asyncio.to_thread(_stop)
@@ -575,6 +581,6 @@ async def get_session_url_impl(
         if not s:
             raise ValueError(f"Session '{session_name}' not found locally.")
 
-        return f"{s.url}?authuser=0"
+        return _connect_url(s.endpoint)
 
     return await asyncio.to_thread(_url)

@@ -162,7 +162,6 @@ def test_exec_tool_returns_the_outputs_envelope():
         auth_method="oauth2",
         default_timeout=30.0,
         ai_model="",
-        ai_thinking="auto",
     )
     services = NS(colab=NS(exec_code=fake_exec_code))
     tools = ai_tools.build_tools("s1", services, state)
@@ -190,7 +189,9 @@ def test_kani_wrapper_splits_the_envelope():
         0
     ]
     text = asyncio.run(wrapped.run(code="x"))
-    assert text.startswith("{")  # kani still gets the full envelope
+    # kani gets the clean text; the outputs stay in the step payload for the
+    # UI. The full envelope would send base64 figures to a text-only model.
+    assert text == "done"
     done = [p for e, p in events if e == "done"][-1]
     assert done["result"] == "done"
     assert done["outputs"] == [{"type": "stream", "text": "x\n"}]

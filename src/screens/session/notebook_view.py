@@ -521,7 +521,12 @@ def NotebookView(
 
         def _stdin_hook(prompt, *args, **kwargs):
             return show_stdin_dialog(
-                page, prompt, controller.show_snack, *args, **kwargs
+                page,
+                prompt,
+                controller.show_snack,
+                *args,
+                cancel_event=services.colab._cancel_event,
+                **kwargs,
             )
 
         try:
@@ -534,6 +539,7 @@ def NotebookView(
                 intercept_oauth=True,
                 stdin_hook=_stdin_hook,
                 env=_effective_env() or None,
+                interactive=True,
             )
         except Exception as ex:
             _append_output(cell, {"type": "error", "traceback": [str(ex)]})
@@ -542,10 +548,9 @@ def NotebookView(
             _save()
 
     def _stop_cell(cell: CellData):
+        # The execution path appends the single "cancelled" error when its
+        # loop observes the flag; appending here too duplicated it.
         services.colab.cancel()
-        _append_output(
-            cell, {"type": "error", "traceback": ["Execution cancelled by user"]}
-        )
         cell.is_running = False
         _save()
 

@@ -4,6 +4,8 @@ import logging
 import time
 from collections.abc import Callable
 
+from services.colab.cli_state import history_logger
+
 logger = logging.getLogger("colab_execution")
 
 
@@ -66,6 +68,123 @@ def _to_cell_output(out: dict) -> dict:
     return {"type": otype or "unknown", **out}
 
 
+def _stream_interactive(
+    runtime,
+    code: str,
+    *,
+    on_output: Callable | None,
+    stdin_hook: Callable | None,
+    cancel_event,
+) -> list[dict]:
+    """Idle-sliced kernel loop with stdin, cancellation and connection checks.
+
+    ``kernel_client.execute_interactive`` waits on an event a closed websocket
+    never sets, so a dropped socket or kernel restart blocked forever. This is
+    colab_cli 0.8.0's streaming pattern plus the stdin channel.
+    """
+    import queue
+    import threading
+
+    from jupyter_kernel_client.client import output_hook as default_output_hook
+
+    outputs: list[dict] = []
+    client = runtime.kernel_client._manager.client
+    msg_id = client.execute(code, allow_stdin=True)
+
+    def _interrupt():
+        try:
+            # `interrupt` is on the KernelClient, not the websocket client.
+            runtime.kernel_client.interrupt()
+        except Exception:
+            logger.warning("Kernel interrupt failed", exc_info=True)
+
+    def _check_cancel():
+        if cancel_event is not None and cancel_event.is_set():
+            cancel_event.clear()
+            threading.Thread(target=_interrupt, daemon=True).start()
+            raise RuntimeError("Execution cancelled by user")
+
+    def _send_empty_reply(request):
+        try:
+            reply = client.session.msg("input_reply", {"value": ""})
+            if isinstance(request, dict) and "header" in request:
+                reply["parent_header"] = request["header"]
+            client.stdin_channel.send(reply)
+        except Exception:
+            logger.warning("Could not answer stdin", exc_info=True)
+
+    def _pending_stdin():
+        channel = getattr(client, "stdin_channel", None)
+        if channel is None:
+            return None
+        try:
+            return channel.get_msg(timeout=0)
+        except (queue.Empty, TimeoutError):
+            return None
+
+    while True:
+        if not client.connection_ready.is_set():
+            raise RuntimeError("Connection was lost.")
+        _check_cancel()
+        request = _pending_stdin()
+        if request is not None:
+            if stdin_hook is not None:
+                stdin_hook(request)
+            else:
+                _send_empty_reply(request)
+            continue
+        try:
+            msg = client.get_iopub_msg(timeout=1.0)
+        except (queue.Empty, TimeoutError):
+            continue
+        header = msg.get("header") or {}
+        content = msg.get("content") or {}
+        if header.get("msg_type") == "status" and content.get(
+            "execution_state"
+        ) in ("dead", "restarting"):
+            raise RuntimeError(
+                "Kernel "
+                f"{content.get('execution_state')} before the code finished."
+            )
+        if (msg.get("parent_header") or {}).get("msg_id") != msg_id:
+            continue
+        new_indexes = default_output_hook(outputs, msg)
+        if on_output and new_indexes:
+            for index in sorted(new_indexes):
+                if index < len(outputs):
+                    on_output(_to_cell_output(outputs[index]))
+        if header.get("msg_type") == "status" and content.get(
+            "execution_state"
+        ) == "idle":
+            break
+
+    while True:
+        if not client.connection_ready.is_set():
+            raise RuntimeError("Connection was lost.")
+        _check_cancel()
+        try:
+            reply = client.get_shell_msg(timeout=1.0)
+        except (queue.Empty, TimeoutError):
+            continue
+        if (reply.get("parent_header") or {}).get("msg_id") == msg_id:
+            break
+
+    reply_content = reply.get("content", {}) if reply else {"status": "error"}
+    if reply_content.get("status") == "error" and not any(
+        out.get("output_type") == "error" for out in outputs
+    ):
+        error = {
+            "output_type": "error",
+            "ename": reply_content.get("ename", "Error"),
+            "evalue": reply_content.get("evalue", "Unknown error"),
+            "traceback": reply_content.get("traceback", []),
+        }
+        outputs.append(error)
+        if on_output:
+            on_output(_to_cell_output(error))
+    return outputs
+
+
 async def exec_code_impl(
     service,
     code: str,
@@ -76,8 +195,15 @@ async def exec_code_impl(
     intercept_oauth: bool = True,
     stdin_hook: Callable | None = None,
     env: dict | None = None,
+    interactive: bool = False,
 ) -> dict:
     """Execute Python code in a session.
+
+    ``interactive`` selects the kernel path: a cell or script that may call
+    ``input()`` streams through jupyter-kernel-client's
+    ``execute_interactive`` and runs until done/cancel; batch work (AI tools,
+    installs, zip, keep-alive) uses colab_cli's ``execute_code`` with its
+    idle timeout.
 
     `env` maps KEY -> VALUE for remote-kernel environment injection (upstream
     `colab run/exec --env` analog). Values travel to the kernel ONLY — history
@@ -112,10 +238,9 @@ async def exec_code_impl(
 
         # Validate env keys with upstream `colab exec --env` semantics
         # (colab_cli/commands/execution.py: _parse_env_vars/_build_env_prelude).
-        # NOTE: we intentionally do NOT import those helpers: importing
-        # colab_cli.commands.execution pulls in colab_cli.console, which
-        # imports POSIX-only `termios` and crashes on Windows. The two rules
-        # below mirror upstream exactly: strict KEY regex + split("=", 1).
+        # The upstream helpers call typer.Exit on bad input; the GUI needs a
+        # ValueError instead, so the two rules are mirrored here: strict KEY
+        # regex + split("=", 1).
         env_vars: dict = {}
         if env:
             for raw_key, raw_value in dict(env).items():
@@ -158,6 +283,8 @@ async def exec_code_impl(
 
         for attempt in range(2):
             try:
+                # No timeout: an idle limit here fires behind a still-running
+                # cell. The preflight is two fast statements.
                 runtime.execute_code(preflight_code)
                 break
             except Exception as e:
@@ -179,6 +306,7 @@ async def exec_code_impl(
                     "verify the runtime in Colab before retrying."
                 ) from e
 
+        service._active_runtime = runtime
         s.running = "exec(code)"
         s.last_execution = (
             "code",
@@ -350,15 +478,25 @@ async def exec_code_impl(
 
             wrapped_user_stdin_hook = _app_stdin_hook
 
+        def _execute_interactive(code_to_run):
+            return _stream_interactive(
+                runtime,
+                code_to_run,
+                on_output=on_output,
+                stdin_hook=wrapped_user_stdin_hook,
+                cancel_event=service._cancel_event,
+            )
+
         def _execute_main():
             # Env prelude goes AFTER the /content preflight (separate call
             # above) and BEFORE user code — upstream execution.py:234-235.
+            code_to_run = env_prelude + code
+            if interactive:
+                return _execute_interactive(code_to_run)
             return runtime.execute_code(
-                env_prelude + code,
+                code_to_run,
                 output_hook=output_hook if on_output else None,
                 timeout=timeout,
-                allow_stdin=intercept_oauth or (active_stdin_hook is not None),
-                stdin_hook=wrapped_user_stdin_hook,
             )
 
         try:
@@ -373,8 +511,14 @@ async def exec_code_impl(
                     # 401 and 404 can both mean a stale/expired runtime-proxy
                     # token OR a dead runtime — never infer assignment death
                     # from the status alone; heal the token and retry first.
+                    lost = (
+                        "Connection was lost" in err_str
+                        or "Kernel dead" in err_str
+                        or "Kernel restarting" in err_str
+                    )
                     is_runtime_gone = (
-                        status in (401, 404)
+                        lost
+                        or status in (401, 404)
                         or "404" in err_str
                         or "401" in err_str
                         or "Not Found" in err_str
@@ -389,20 +533,27 @@ async def exec_code_impl(
                         if fresh:
                             s = fresh
                             runtime = _new_runtime()
+                            service._active_runtime = runtime
                             if intercept_oauth:
                                 runtime.colab_request_hook = drivefs_hook
                             continue
                     logger.warning(
-                        "Kernel execution returned 401/404 for session %s; "
+                        "Kernel execution lost the runtime for session %s; "
                         "preserving its local record",
                         session_name,
                     )
+                    if lost:
+                        raise RuntimeError(
+                            "The runtime disconnected while the code was "
+                            "running. Reopen the session to reconnect; the "
+                            "session record and documents were kept."
+                        ) from e
                     raise RuntimeError(
                         "Colab could not reach this runtime (401/404). "
                         "The local session record and documents were kept; "
                         "verify the runtime in Colab before retrying."
                     ) from e
-                st.history.log_event(
+                history_logger().log_event(
                     session_name,
                     "execution",
                     {
@@ -417,6 +568,7 @@ async def exec_code_impl(
                 )
                 return outputs
         finally:
+            service._active_runtime = None
             if intercept_oauth and runtime:
                 runtime.colab_request_hook = None
             s.running = None

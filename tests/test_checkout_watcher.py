@@ -300,11 +300,12 @@ def test_hourly_loop_runs_until_shutdown(env, monkeypatch):
 
     calls = []
     ticked = asyncio.Event()
-    original = premium.reconcile
 
     async def _counting():
+        # This test is about the loop's cadence, not the Worker. Calling the
+        # real reconcile here made the tick wait on the network, which is how
+        # a slow Worker looked like "the loop never ticked".
         calls.append(1)
-        await original()
         ticked.set()
 
     monkeypatch.setattr(premium, "reconcile", _counting)
@@ -315,8 +316,11 @@ def test_hourly_loop_runs_until_shutdown(env, monkeypatch):
         env.loop.run_until_complete(asyncio.wait_for(ticked.wait(), timeout=5.0))
     except TimeoutError:
         raise AssertionError("the reconcile loop never ticked") from None
-    premium.shutdown()
-    _settle(env.loop)
+    finally:
+        # Always stop the loop: a failed assertion must not leave a task for
+        # the fixture's gather to wait on.
+        premium.shutdown()
+        _settle(env.loop)
     assert len(calls) >= 1
 
 
@@ -347,8 +351,9 @@ def test_reconcile_loop_survives_failure(env, monkeypatch):
         raise AssertionError(
             "the loop did not tick again after a failing tick — it died"
         ) from None
-    premium.shutdown()
-    _settle(env.loop)
+    finally:
+        premium.shutdown()
+        _settle(env.loop)
     assert len(calls) >= 2
 
 

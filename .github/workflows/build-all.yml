@@ -9,11 +9,11 @@ on:
       build_version:
         description: "Build version"
         required: true
-        default: "2.2.1"
+        default: "2.3.0"
       build_number:
         description: "Build number"
         required: true
-        default: "14"
+        default: "15"
 
 permissions:
   contents: write
@@ -22,8 +22,8 @@ env:
   PYTHONUTF8: "1"
   FLET_CLI_NO_RICH_OUTPUT: "1"
   UV_PYTHON: "3.14"
-  BUILD_VERSION: ${{ inputs.build_version || '2.2.1' }}
-  BUILD_NUMBER: ${{ inputs.build_number || '14' }}
+  BUILD_VERSION: ${{ inputs.build_version || '2.3.0' }}
+  BUILD_NUMBER: ${{ inputs.build_number || '15' }}
 
 jobs:
   # ─── 0. Create Release Tag & Placeholder ───────────────
@@ -120,9 +120,8 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/share/dotnet ~/.nuget || true
           sudo docker image prune -af || true
           df -h /
-      # flet-notifications 1.1.0-dev ships its own android/build.gradle (the
-      # old flet-notifications-patch CLI no longer exists), so no Gradle
-      # first-pass/patch/re-run is needed anymore.
+      # flet-notifications ships its own android/build.gradle, so no Gradle
+      # first-pass/patch/re-run is needed.
       - name: Build APK (split per ABI)
         env:
           PIP_FIND_LINKS: ${{ github.workspace }}/wheels

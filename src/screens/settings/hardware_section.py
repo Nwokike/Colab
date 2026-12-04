@@ -57,12 +57,12 @@ def build_hardware_section(page: ft.Page, state, services) -> ft.Column:
                                 ft.Dropdown(
                                     value=state.default_gpu or "",
                                     options=[
-                                        ft.dropdown.Option("", "None (CPU)"),
-                                        ft.dropdown.Option("T4", "T4 · Free"),
-                                        ft.dropdown.Option("L4", "L4 · Pro"),
-                                        ft.dropdown.Option("G4", "G4 · Pro"),
-                                        ft.dropdown.Option("A100", "A100 · Pro+"),
-                                        ft.dropdown.Option("H100", "H100 · Pro+"),
+                                        ft.DropdownOption("", "None (CPU)"),
+                                        ft.DropdownOption("T4", "T4 · Free"),
+                                        ft.DropdownOption("L4", "L4 · Pro"),
+                                        ft.DropdownOption("G4", "G4 · Pro"),
+                                        ft.DropdownOption("A100", "A100 · Pro+"),
+                                        ft.DropdownOption("H100", "H100 · Pro+"),
                                     ],
                                     width=tokens.INPUT_WIDTH_LG,
                                     border=ft.OutlineInputBorder(
@@ -103,9 +103,9 @@ def build_hardware_section(page: ft.Page, state, services) -> ft.Column:
                                 ft.Dropdown(
                                     value=state.default_tpu or "",
                                     options=[
-                                        ft.dropdown.Option("", "None"),
-                                        ft.dropdown.Option("v5e1", "v5e1 · Free"),
-                                        ft.dropdown.Option("v6e1", "v6e1 · Pro"),
+                                        ft.DropdownOption("", "None"),
+                                        ft.DropdownOption("v5e1", "v5e1 · Free"),
+                                        ft.DropdownOption("v6e1", "v6e1 · Pro"),
                                     ],
                                     width=tokens.INPUT_WIDTH_LG,
                                     border=ft.OutlineInputBorder(

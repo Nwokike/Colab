@@ -1,27 +1,33 @@
 [project]
 name = "collabshell"
-version = "2.2.1"
+version = "2.3.0"
 description = "Colab Shell: Notebook and TTY client for Google Colab"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
-    # The whole flet 1.1.0-dev family is co-released and cross-pinned
-    # (flet-notifications 1.1.0.dev4 requires flet==1.1.0 exactly), so
-    # they move together. flet-terminal has no 1.1.0-dev line (stays 0.4.2).
-    "flet==1.1.0",
-    "flet-ads==1.1.0",
-    "flet-notifications==1.1.0",
-    "httpx>=0.28.1",
-    "flet-cli==1.1.0; sys_platform == 'win32'",
-    "flet-desktop==1.1.0; sys_platform == 'win32'",
+    # The flet packages are co-released and cross-pinned: every extension
+    # requires its own flet exactly, and flet-cli 1.1.4 refuses to build an
+    # app whose flet pin differs from the CLI. They move together.
+    "flet==1.1.4",
+    "flet-ads==1.1.4",
+    "flet-notifications==1.1.4",
+    "httpx>=0.29.0",
+    "flet-cli==1.1.4; sys_platform == 'win32'",
+    "flet-desktop==1.1.4; sys_platform == 'win32'",
     "flet-terminal==0.4.2",
-    "google-colab-cli==0.7.5",
-    # google-colab-cli imports jupyter_kernel_client.JupyterSubprotocol
-    # (colab_cli/runtime.py:55), which 1.0.0 renamed, and pins ==0.9.0
-    # itself. Pin below 1.0 until colab_cli supports the new API.
+    "google-colab-cli==0.8.0",
+    # The CLI stores OAuth tokens in the OS keyring. Our auth flow uses the
+    # same keyring entry, so keyring is declared directly.
+    "keyring>=25.7.0",
+    # File-backed keyring backend for Android, where no OS keyring exists.
+    "keyrings.alt>=5.0.2",
+    # google-colab-cli imports jupyter_kernel_client.JupyterSubprotocol,
+    # which 1.0.0 renamed, and pins ==0.9.0 itself. Keep below 1.0 until the
+    # CLI raises its own pin.
     "jupyter-kernel-client<1.0",
-    # kani 1.10's OpenAIEngine is built on the openai 2.x client; 3.x changes
-    # the Responses client interface. Pin until kani supports it.
+    # kani 1.10's OpenAIEngine is built on the openai 2.x client; 3.x moves to
+    # httpx2 and changes the Responses client interface. Pin until kani
+    # supports it.
     "openai>=2.54.0,<3.0",
     "rich>=15.0.0",
     "kani[openai]>=1.10.0",
@@ -30,7 +36,7 @@ dependencies = [
 [tool.flet]
 org = "ng.kiri"
 product = "Colab Shell"
-build_number = 14
+build_number = 15
 # The light desktop client does not bundle flet-terminal (terminals render as
 # unknown controls under `flet run`); the full client does.
 desktop_flavor = "full"
@@ -77,7 +83,7 @@ allowBackup = "false"
 "android.permission.ACCESS_NETWORK_STATE" = true
 # Screen stays on while the app runs with an active session (ft.Wakelock).
 "android.permission.WAKE_LOCK" = true
-# Persistent "session running" notification via flet-notifications 1.1.0-dev:
+# Persistent "session running" notification via flet-notifications:
 # the foreground service keeps the process alive when the app is minimized
 # (until the user closes it from the notification's Exit action).
 "android.permission.FOREGROUND_SERVICE" = true
@@ -96,8 +102,8 @@ key_alias = "upload"
 
 [dependency-groups]
 dev = [
-    "pytest>=9.1.1,<10",
-    "ruff>=0.17.0,<0.18",
+    "pytest>=9.2.0,<10",
+    "ruff>=0.17.6,<0.18",
 ]
 
 

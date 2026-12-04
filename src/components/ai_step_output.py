@@ -12,7 +12,11 @@ from __future__ import annotations
 import flet as ft
 
 from components.ansi_parser import parse_ansi_to_flet_text
-from components.notebook_cell.output import parse_outputs_to_controls
+from components.notebook_cell.output import (
+    output_has_image,
+    output_panel_height,
+    parse_outputs_to_controls,
+)
 from core import tokens
 from core.theme import AppColors
 
@@ -67,18 +71,8 @@ def _output_panel(
             parse_ansi_to_flet_text(raw_text=fallback_text, default_size=tokens.FONT_SM)
         ]
 
-    # Dynamic height exactly like the notebook cell: the ANSI parser emits
-    # ft.Text(spans=...) with an empty value, so count newlines across spans.
-    line_count = 0
-    for ctrl in output_controls:
-        text = getattr(ctrl, "value", "") or ""
-        if not text:
-            text = "".join(
-                getattr(span, "text", "") or ""
-                for span in (getattr(ctrl, "spans", None) or [])
-            )
-        line_count += max(text.count("\n") + 1, 1)
-    calc_height = min(max(line_count * 20 + 16, 36), 220) if output_controls else None
+    # Shared with the notebook cell: text stays compact, figures get room.
+    calc_height = output_panel_height(output_controls)
 
     return ft.Container(
         content=ft.Column(
@@ -86,7 +80,8 @@ def _output_panel(
                 ft.ListView(
                     controls=output_controls,
                     spacing=tokens.SPACE_XXS,
-                    auto_scroll=True,
+                    # Figures start at the top; text keeps following the tail.
+                    auto_scroll=not output_has_image(output_controls),
                     height=calc_height,
                     expand=False,
                 ),
@@ -128,7 +123,7 @@ def build_ai_step_output(
             produced no structured outputs (e.g. the streamed live text).
         page: The page, so Copy uses the notebook's own copy_output helper.
     """
-    output_controls = parse_outputs_to_controls(outputs)
+    output_controls = parse_outputs_to_controls(outputs, page)
 
     action_buttons: list = []
     # The notebook's own Copy Output button — ONLY when there is something

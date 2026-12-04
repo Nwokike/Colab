@@ -51,9 +51,37 @@ _LICENSE_TIMEOUT = httpx.Timeout(
 WATCHER_ABORT_CODES = frozenset({402, 403})
 
 
+class _IPv4FallbackTransport(httpx.AsyncBaseTransport):
+    """Retry a failed *connect* over IPv4.
+
+    Some hosts resolve to AAAA records with no working IPv6 route; the first
+    connect then sits until ConnectTimeout and the license catalog looks
+    unreachable. A connect failure means the request never reached the server,
+    so retrying the same request over IPv4 is safe (do NOT retry read/write
+    timeouts — a POST may already have been processed).
+    """
+
+    def __init__(self) -> None:
+        self._default = httpx.AsyncHTTPTransport()
+        self._ipv4 = httpx.AsyncHTTPTransport(local_address="0.0.0.0")
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        try:
+            return await self._default.handle_async_request(request)
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            logger.info("License connect failed; retrying over IPv4")
+            return await self._ipv4.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        await self._default.aclose()
+        await self._ipv4.aclose()
+
+
 def _http_client(timeout: httpx.Timeout = _LICENSE_TIMEOUT) -> httpx.AsyncClient:
     """The httpx client used for license calls (named seam for tests)."""
-    return httpx.AsyncClient(timeout=timeout)
+    return httpx.AsyncClient(
+        timeout=timeout, transport=_IPv4FallbackTransport()
+    )
 
 
 class LicenseUnavailable(Exception):

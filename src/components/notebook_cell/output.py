@@ -1,17 +1,35 @@
+import base64
+import logging
+import time
+
 import flet as ft
 
 from components.ansi_parser import parse_ansi_to_flet_text
 from core import tokens
 from core.theme import AppColors
 
+logger = logging.getLogger("colab")
+
 _IMAGE_MIMES = ("image/png", "image/jpeg", "image/gif", "image/webp")
+_IMAGE_SUFFIXES = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/gif": ".gif",
+    "image/webp": ".webp",
+}
+# JSON first (it is pretty-printed below); text/plain before text/html so rich
+# outputs that carry both (pandas, statsmodels …) show their readable repr
+# instead of raw markup, since Flet has no HTML renderer.
 _TEXT_MIMES = (
     "application/json",
-    "application/javascript",
-    "text/html",
-    "text/markdown",
     "text/plain",
+    "application/javascript",
+    "text/markdown",
+    "text/html",
 )
+
+# One rendered figure gets this much room in a scrollable output box.
+_IMAGE_HEIGHT = 220
 
 
 def _as_text(value) -> str:
@@ -21,15 +39,133 @@ def _as_text(value) -> str:
     return str(value or "")
 
 
-def _image_control(b64: str) -> ft.Control:
-    b64 = str(b64).replace("\n", "").replace("\r", "")
-    return ft.Container(
-        content=ft.Image(src_base64=b64, fit=ft.BoxFit.CONTAIN),
-        margin=ft.Margin(0, tokens.SPACE_SM, 0, tokens.SPACE_SM),
+async def _save_figure(page, source: str, mime: str) -> None:
+    """Save one figure through the app's one FilePicker (SAF-safe)."""
+    from core.notifications import show_notification
+
+    picker = getattr(page, "file_picker", None)
+    if picker is None:
+        show_notification(page, "File picker is unavailable", is_error=True)
+        return
+    suffix = _IMAGE_SUFFIXES.get(mime, ".png")
+    filename = f"figure-{time.strftime('%Y%m%d-%H%M%S')}{suffix}"
+    try:
+        blob = base64.b64decode(source)
+    except Exception as ex:
+        show_notification(page, f"❌ Could not decode figure: {ex}", is_error=True)
+        return
+    try:
+        # src_bytes is mandatory on Android/web and writes the file itself;
+        # the returned value may be a content:// URI, so never open() it.
+        path = await picker.save_file(
+            dialog_title="Save figure",
+            file_name=filename,
+            file_type=ft.FilePickerFileType.CUSTOM,
+            allowed_extensions=[suffix.lstrip(".")],
+            src_bytes=blob,
+        )
+    except Exception as ex:
+        logger.exception("Figure save failed")
+        page.pop_dialog()
+        show_notification(page, f"❌ Save failed: {ex}", is_error=True)
+        return
+    if path:
+        page.pop_dialog()
+        show_notification(page, f"✅ Saved {filename}")
+
+
+def _open_image_viewer(page, source: str, mime: str = "image/png") -> None:
+    """Full-size figure in Flet's native pan/zoom viewer, with Download."""
+    try:
+        width = min(760, int((getattr(page, "width", None) or 820) - 80))
+        height = min(560, int((getattr(page, "height", None) or 820) - 180))
+    except (TypeError, ValueError):
+        width, height = 720, 520
+    page.show_dialog(
+        ft.AlertDialog(
+            title=ft.Text("Figure"),
+            content=ft.Container(
+                content=ft.InteractiveViewer(
+                    content=ft.Image(src=source, fit=ft.BoxFit.CONTAIN),
+                    min_scale=0.5,
+                    max_scale=6,
+                    pan_enabled=True,
+                    scale_enabled=True,
+                ),
+                width=width,
+                height=height,
+            ),
+            actions=[
+                ft.FilledButton(
+                    "Download",
+                    icon=ft.Icons.DOWNLOAD_ROUNDED,
+                    on_click=lambda e: page.run_task(
+                        _save_figure, page, source, mime
+                    ),
+                ),
+                ft.TextButton("Close", on_click=lambda e: page.pop_dialog()),
+            ],
+        )
     )
 
 
-def parse_outputs_to_controls(outputs: list) -> list[ft.Control]:
+def _image_control(b64, page=None, mime: str = "image/png") -> ft.Control:
+    # Flet 1.x takes the image source in `src`; a base64 string is accepted
+    # there directly (no `data:` prefix needed). A fixed height with CONTAIN
+    # shows the WHOLE figure; the previous unconstrained image overflowed the
+    # output box, so auto-scroll pinned the view to its bottom.
+    source = _as_text(b64).replace("\n", "").replace("\r", "")
+    image = ft.Image(
+        src=source,
+        fit=ft.BoxFit.CONTAIN,
+        height=_IMAGE_HEIGHT - tokens.SPACE_MD,
+    )
+    return ft.Container(
+        content=image,
+        margin=ft.Margin(0, tokens.SPACE_SM, 0, tokens.SPACE_SM),
+        data="image",
+        tooltip="Tap to zoom",
+        on_click=(
+            (lambda e: _open_image_viewer(page, source, mime)) if page else None
+        ),
+    )
+
+
+def output_panel_height(controls: list[ft.Control]) -> int | None:
+    """Height for a scrollable output box holding text and figures.
+
+    Text keeps the legacy 36..220 px box. A figure needs room to be legible,
+    so each image gets `_IMAGE_HEIGHT`; the whole box is capped so a plotting
+    loop cannot take over the screen.
+    """
+    if not controls:
+        return None
+    line_count = 0
+    image_count = 0
+    for ctrl in controls:
+        if getattr(ctrl, "data", None) == "image":
+            image_count += 1
+            continue
+        text = getattr(ctrl, "value", "") or ""
+        if not text:
+            text = "".join(
+                getattr(span, "text", "") or ""
+                for span in (getattr(ctrl, "spans", None) or [])
+            )
+        line_count += max(text.count("\n") + 1, 1)
+    height = line_count * 20 + 16
+    if image_count:
+        height += image_count * _IMAGE_HEIGHT
+        return min(max(height, 36), 480)
+    return min(max(height, 36), 220)
+
+
+def output_has_image(controls: list[ft.Control]) -> bool:
+    """Whether the output box contains a figure (drives auto-scroll)."""
+    return any(getattr(ctrl, "data", None) == "image" for ctrl in controls)
+
+
+def parse_outputs_to_controls(outputs: list, page=None) -> list[ft.Control]:
     output_controls = []
     for out in outputs:
         if len(output_controls) >= 1000:
@@ -62,7 +198,7 @@ def parse_outputs_to_controls(outputs: list) -> list[ft.Control]:
             for mime in _IMAGE_MIMES:
                 if mime in data:
                     try:
-                        output_controls.append(_image_control(data[mime]))
+                        output_controls.append(_image_control(data[mime], page, mime))
                         handled = True
                     except Exception as e:
                         output_controls.append(

@@ -2,8 +2,8 @@
 
 APP_NAME = "Colab Shell"
 APP_FULL_NAME = "Colab Shell: Notebook & TTY"
-APP_VERSION = "2.2.1"
-APP_BUILD_NUMBER = 14
+APP_VERSION = "2.3.0"
+APP_BUILD_NUMBER = 15
 UPDATE_CONFIG_URL = (
     "https://raw.githubusercontent.com/Nwokike/Colab/main/version.json"
 )
@@ -39,6 +39,10 @@ STORAGE_KEEP_ALIVE_ON_DISCONNECT = "colab_keep_alive_on_disconnect"
 STORAGE_LOG_FORMAT = "colab_log_format"
 STORAGE_DRIVE_MOUNT_PATH = "colab_drive_mount_path"
 STORAGE_LOGTOSTDERR = "colab_logtostderr"
+# colab-cli global --client-oauth-config (empty = the bundled config).
+STORAGE_OAUTH_CONFIG = "colab_oauth_config"
+# colab-cli global --config (empty = app storage/sessions.json).
+STORAGE_CLI_CONFIG = "colab_cli_config"
 # Usage cache (account data, NOT local prefs): survives Clear Local Data by
 # design — data_section.py deliberately omits these keys. TTL enforced in
 # code (usage_cache.CACHE_TTL_SEC). Retired-key policy: removal means stop
@@ -51,10 +55,6 @@ STORAGE_USAGE_UPDATED_AT = "colab_usage_updated_at"
 # router base URL points at an OpenAI-compatible endpoint; the bundled SKILL.md
 # is injected into the system prompt — always, because there is no off switch.
 STORAGE_AI_MODEL = "colab_ai_model"
-# How hard the model thinks before answering. Both DDGS and lm-router expose
-# this; "auto" sends nothing, so the router's own default applies.
-STORAGE_AI_THINKING = "colab_ai_thinking"
-THINKING_DEPTHS = ("auto", "minimal", "low", "medium", "high")
 # The router URL is an ADVANCED OVERRIDE. When empty the app probes 8082..8092
 # and embeds its own router, which is the normal path — see services/router.py.
 STORAGE_AI_ROUTER_URL = "colab_ai_router_url"
@@ -145,7 +145,9 @@ PAID_TIER_GPU = ["L4", "G4", "A100", "H100"]
 SINGLE_SHAPE_ACCELERATORS = ["L4", "V5E1", "V6E1"]
 
 # ── Timeout presets ───────────────────────────────────────────────────────────
-TIMEOUT_OPTIONS = [10, 30, 60, 120, 300, 600]
+# Seconds without NEW OUTPUT before a non-interactive run fails. 0 = no limit
+# (colab_cli 0.8.0 treats None/<=0 as unlimited).
+TIMEOUT_OPTIONS = [10, 30, 60, 120, 300, 600, 0]
 DEFAULT_TIMEOUT = 30
 
 # ── Log export formats (from colab_cli.converter) ─────────────────────────────
@@ -204,6 +206,9 @@ TIP_HIGH_RAM = (
     "High-RAM shape requires Colab Pro or Pro+. "
     "Ignored for L4 and TPU, which offer a single shape."
 )
-TIP_TIMEOUT = "Maximum time to wait for code execution to complete."
+TIP_TIMEOUT = (
+    "Stop a non-interactive run after this many seconds without new output. "
+    "Notebook and script cells run until done or cancelled; 0 means no limit."
+)
 TIP_DRIVE_MOUNT = "Mounts your Google Drive to access files from Colab."
 TIP_AUTH_OAUTH2 = "Sign in via browser. Recommended for most users."

@@ -63,7 +63,7 @@ def test_skill_states_the_verified_divergences():
     assert "T4" in text and "A100" in text
     assert "V6E1" in text and "v5e1" in text
     assert "clear_output" in text
-    assert "termios" in text
+    assert "cannot see the pixels" in text
     assert "/content" in text
 
 
@@ -99,9 +99,12 @@ def test_claim_clear_output_is_unhandled():
     assert "deliberately unhandled" in execution
 
 
-def test_claim_termios_crash_avoidance_exists():
-    src = _read(SRC / "services" / "colab" / "execution.py")
-    assert "termios" in src
+def test_claim_images_are_rendered_not_read():
+    """The model is text-only; the app renders figures for the user."""
+    text = _read(SKILL)
+    assert "[plot]" in text
+    tools = _read(SRC / "services" / "ai_tools.py")
+    assert "[plot]" in tools
 
 
 def test_claim_env_key_rule():

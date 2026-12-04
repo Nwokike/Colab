@@ -41,6 +41,7 @@ def build_session_fab(
     on_mount_drive=None,
     on_auth_gcp=None,
     on_open_browser=None,
+    on_ssh_access=None,
     on_view_logs=None,
     on_restart=None,
     on_stop=None,
@@ -160,6 +161,7 @@ def build_session_fab(
                 _item(
                     "Open in Browser", ft.Icons.OPEN_IN_BROWSER_ROUNDED, on_open_browser
                 ),
+                _item("SSH access", ft.Icons.KEY_ROUNDED, on_ssh_access),
                 _item("View Logs", ft.Icons.HISTORY_ROUNDED, on_view_logs),
             ]
         )

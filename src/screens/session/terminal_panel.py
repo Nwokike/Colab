@@ -32,6 +32,7 @@ from flet_terminal import BUILTIN_THEMES, MobileTerminal
 from components.banner_ad import pooled_banner_ad
 from components.shortcuts_help import open_shortcuts_help
 from core import tokens
+from core.markdown_safe import safe_markdown
 from core.state import state as app_state
 from core.theme import AppColors, is_light_theme
 from state import ServiceCtx
@@ -85,11 +86,9 @@ async def _get_terminal_session(colab_service, session_name: str):
     try:
 
         def _get():
-            from colab_cli.common import State
+            from services.colab.session_ops import _cli_state, load_session_fresh
 
-            from services.colab.session_ops import load_session_fresh
-
-            st = State()
+            st = _cli_state()
             s = load_session_fresh(st, session_name)
             if not s:
                 all_names = list(st.store.list().keys())
@@ -935,7 +934,7 @@ def TerminalPanel(
             )
 
         def _assistant_block(text_body: str) -> ft.Control:
-            return ft.Markdown(
+            return safe_markdown(
                 text_body,
                 selectable=True,
                 extension_set=ft.MarkdownExtensionSet.GITHUB_WEB,

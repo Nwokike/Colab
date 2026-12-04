@@ -3,8 +3,8 @@
 DDGS/KTV's About shape (owner's review, 2026-11-10): nothing hardcoded per
 platform — the Rate row points at the Play Store on phones/TV and at the
 GitHub repo on desktop, the More-apps row opens the Play developer listing
-on mobile and the kiri.ng showcase elsewhere, the update line is LIVE from
-the update feed, and the Edition row only exists on the Play channel.
+on mobile and the kiri.ng showcase elsewhere, and the update line is LIVE
+from the update feed.
 """
 
 from __future__ import annotations
@@ -14,7 +14,6 @@ import logging
 import flet as ft
 
 from core import constants, tokens
-from core.channel import CHANNEL
 from core.styles import glass_card, section_header
 
 logger = logging.getLogger(__name__)
@@ -108,29 +107,6 @@ def build_about_section(page: ft.Page, state, services) -> ft.Column:
         except Exception:
             logger.exception("Suppressed exception")
 
-    edition_row = (
-        ft.Row(
-            controls=[
-                ft.Text("Edition", size=tokens.FONT_SM),
-                ft.TextButton(
-                    content=ft.Text(
-                        "Google Play Edition · Full edition on GitHub",
-                        size=tokens.FONT_SM,
-                        weight=ft.FontWeight.W_600,
-                        color=ft.Colors.PRIMARY,
-                    ),
-                    on_click=lambda e: page.run_task(
-                        _launch, constants.GITHUB_REPO_URL
-                    ),
-                    style=ft.ButtonStyle(padding=ft.Padding(0, 0, 0, 0)),
-                ),
-            ],
-            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-        )
-        if CHANNEL == "play"
-        else None
-    )
-
     update_available = bool(getattr(state, "update_available", False))
 
     return ft.Column(
@@ -211,7 +187,6 @@ def build_about_section(page: ft.Page, state, services) -> ft.Column:
                             color=ft.Colors.with_opacity(0.06, ft.Colors.ON_SURFACE),
                         ),
                         ft.Container(height=tokens.SPACE_XS),
-                        *([edition_row] if edition_row is not None else []),
                         _row(
                             ft.Icons.MAIL_OUTLINE_ROUNDED,
                             "Contact developer",

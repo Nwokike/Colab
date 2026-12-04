@@ -168,10 +168,9 @@ def test_every_screen_app_shell_builds_is_a_component():
 
 
 # ── one assistant icon, everywhere ───────────────────────────────────────────
-# The FAB used CHAT_BUBBLE_ROUNDED while the thing it opens used
-# CHAT_BUBBLE_OUTLINE_ROUNDED and every "AI" entry point used a sparkle, so the
-# FAB and the assistant looked like two different products. `tokens` now owns
-# the one constant and every identity site reads it.
+# The approved identity glyph is the four-point sparkle (the Gemini-style AI
+# mark), owned by `tokens.ASSISTANT_ICON` and read by every identity site.
+# The outline chat bubble and the gem diamond are the rejected variants.
 
 _ASSISTANT_IDENTITY_SITES = (
     "src/app_shell.py",
@@ -183,8 +182,8 @@ _ASSISTANT_IDENTITY_SITES = (
     "src/screens/session/terminal_panel.py",
     "src/screens/settings/ai_section.py",
 )
-# Where the icon means "the assistant" rather than "an AI action" — a sparkle
-# here is what made the FAB and the thing it opens look like different products.
+# Where the icon means "the assistant" rather than "an AI action" — a gem
+# diamond here would be the wrong mark; the constant is the sparkle.
 _ASSISTANT_IDENTITY_ONLY = (
     "src/app_shell.py",
     "src/screens/assistant_view.py",
@@ -197,18 +196,18 @@ def test_every_assistant_identity_icon_is_the_one_constant():
     """No site may name an assistant icon of its own.
 
     Two rules, because they are different rules:
-    - the outline bubble is banned everywhere — it was the wrong variant of the
-      approved glyph, and it is what the chat screen used;
-    - the sparkle is banned from the assistant's own identity surface, but it
-      stays legal as a per-capability glyph ("Explain this with AI"), which is
-      what both reference apps use for actions.
+    - the outline chat bubble is banned everywhere — the approved glyph is the
+      filled four-point sparkle;
+    - the gem diamond is banned from the assistant's identity surface; the
+      outlined sparkle stays legal as a per-capability glyph ("Explain this
+      with AI").
     """
     import flet as ft
 
     from core import tokens
 
-    assert tokens.ASSISTANT_ICON == ft.Icons.CHAT_BUBBLE_ROUNDED, (
-        "the approved assistant icon is the filled chat bubble"
+    assert tokens.ASSISTANT_ICON == ft.Icons.AUTO_AWESOME, (
+        "the approved assistant icon is the four-point sparkle"
     )
 
     for rel in _ASSISTANT_IDENTITY_SITES:
@@ -219,8 +218,8 @@ def test_every_assistant_identity_icon_is_the_one_constant():
 
     for rel in _ASSISTANT_IDENTITY_ONLY:
         text = (Path(_SRC).parent / rel).read_text(encoding="utf-8")
-        assert "AUTO_AWESOME" not in text, (
-            f"{rel} names an assistant identity icon instead of tokens.ASSISTANT_ICON"
+        assert "DIAMOND" not in text, (
+            f"{rel} names a gem diamond instead of tokens.ASSISTANT_ICON"
         )
 
     for rel in _ASSISTANT_IDENTITY_SITES:

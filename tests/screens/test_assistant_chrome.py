@@ -294,7 +294,7 @@ def _fab_source() -> str:
 
 
 def test_the_fab_matches_the_ddgs_recipe():
-    """DDGS: mini, white icon, brand fill, CHAT_BUBBLE_ROUNDED, tooltip only.
+    """DDGS recipe: mini, white icon, brand fill, the shared sparkle, tooltip.
     No shape override (the platform's roundness is right) and no badge."""
     fab = _fab_source()
     assert "tokens.ASSISTANT_ICON" in fab, (
@@ -302,10 +302,12 @@ def test_the_fab_matches_the_ddgs_recipe():
     )
     assert "mini=True" in fab
     assert "foreground_color=ft.Colors.WHITE" in fab
-    # Not the sparkle icon nor a forced circle shape.
-    assert "AUTO_AWESOME_OUTLINED" not in fab, "the FAB icon is not the sparkle"
+    # Not the outlined sparkle variant and not a forced circle shape.
+    assert "AUTO_AWESOME_OUTLINED" not in fab, (
+        "the FAB uses the shared filled sparkle, not the outlined variant"
+    )
     assert "CHAT_BUBBLE_OUTLINE_ROUNDED" not in fab, (
-        "the FAB icon is the filled bubble, not the outline variant"
+        "the outline chat bubble is not the approved assistant mark"
     )
     assert "shape=ft.CircleBorder()" not in fab, "no shape override on the FAB"
 
