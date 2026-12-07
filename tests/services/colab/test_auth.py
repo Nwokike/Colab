@@ -37,6 +37,11 @@ def test_reachability_probe_treats_an_http_response_as_online(monkeypatch):
     def _http_response(*args, **kwargs):
         raise urllib.error.HTTPError(args[0], 404, "Not Found", {}, None)
 
+    # This test is about reachability only. Stub the credential gate: on CI
+    # there is no keyring token, and the real gate correctly raises.
+    monkeypatch.setattr(
+        "services.colab.cli_state.ensure_credentials", lambda: None
+    )
     monkeypatch.setattr(urllib.request, "urlopen", _http_response)
     assert asyncio.run(auth.ensure_online_impl(SimpleNamespace())) is None
 
