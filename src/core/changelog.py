@@ -16,11 +16,7 @@ CHANGELOG: dict[str, str] = {
         "- pandas and other rich outputs show their readable text, not HTML\n"
         "- Assistant: a failed model no longer leaves pending tool calls and\n"
         "  kills the turn; charts render inline in the chat\n"
-        "- SSH access: copy the `colab ssh` commands for this computer/IDE\n"
-        "  (they read this app's session state), or run one command in-app\n"
-        "- Scripts can run on a fresh VM and keep or release it afterwards\n"
-        "- Settings: OAuth client config, session state file, compute-unit\n"
-        "  link; the thinking-depth control is gone\n"
+        "- Settings: a compute-unit link on the account card\n"
         "- Security: keyring storage, owner-only CLI state files, redacted logs"
     ),
     "2.2.1": (

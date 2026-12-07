@@ -116,6 +116,7 @@ def app_state(**overrides):
         "ai_mode": False,
         "ai_help": True,
         "ai_model": "auto",
+        "ai_thinking": "auto",
         "ai_router_url": "",
         "credits_copy": None,
         "usage_revision": 0,

@@ -130,6 +130,7 @@ class AppController:
         # attribute '_startup_lock'` seconds after launch.
         self._startup_lock = asyncio.Lock()
         self._migration_task = None
+        self._keyring_warned = False
 
     async def check_for_updates(self, notify_if_latest: bool = False) -> None:
         """Check version.json on main for a newer build or announcement.
@@ -670,6 +671,9 @@ class AppController:
             saved_ai_router = await self.storage.get(constants.STORAGE_AI_ROUTER_URL)
             state.ai_router_url = saved_ai_router or ""
 
+            saved_thinking = await self.storage.get(constants.STORAGE_AI_THINKING)
+            if saved_thinking in constants.THINKING_DEPTHS:
+                state.ai_thinking = saved_thinking
 
             # Configure the provider once at startup ONLY when an override
             # exists. Without one there is no port to point at yet — the router
@@ -689,20 +693,6 @@ class AppController:
                 state.logtostderr = saved_logtostderr == "true"
             else:
                 state.logtostderr = True
-
-            # colab-cli passthrough settings (global flags and exec output).
-            state.oauth_client_config = (
-                await self.storage.get(constants.STORAGE_OAUTH_CONFIG) or ""
-            )
-            state.cli_config_path = (
-                await self.storage.get(constants.STORAGE_CLI_CONFIG) or ""
-            )
-            # The CLI init task may already have built a State with the default
-            # paths; drop it so the restored --config / --client-oauth-config
-            # apply to the first session call.
-            from services.colab.cli_state import reset_state
-
-            reset_state()
 
             # Restore the onboarding flag HERE, before any network call: the
             # shell renders as soon as app_ready flips, and a boot path that
@@ -731,6 +721,29 @@ class AppController:
         try:
             await self.colab_service._ensure_online()
         except Exception as exc:
+            from services.colab.cli_state import (
+                AuthLockedError,
+                AuthRequiredError,
+                AuthUnavailableError,
+            )
+
+            if isinstance(exc, (AuthLockedError, AuthUnavailableError)):
+                # Reachable, but the saved sign-in cannot be read. Do not
+                # report this as an outage; show the unlock instruction.
+                state.is_online = True
+                state.connectivity_status = "online"
+                state.auth_status = "locked"
+                state.is_authenticated = False
+                state.auth_error = str(exc)
+                logger.warning("System keyring is locked")
+                return False
+            if isinstance(exc, AuthRequiredError):
+                state.is_online = True
+                state.connectivity_status = "online"
+                state.auth_status = "unauthenticated"
+                state.is_authenticated = False
+                state.auth_error = ""
+                return False
             state.is_online = False
             state.connectivity_status = "offline"
             if state.auth_status == "unavailable":
@@ -763,8 +776,10 @@ class AppController:
             )
         state.auth_status = auth_status
         state.auth_error = auth_info.get("error", "")
-        if auth_status == "unavailable":
-            logger.warning("Google sign-in verification is temporarily unavailable")
+        if auth_status in ("unavailable", "locked"):
+            state.is_authenticated = False
+            state.auth_email = ""
+            logger.warning("Google sign-in is not usable (%s)", auth_status)
             return False
 
         state.is_authenticated = bool(auth_info.get("authenticated", False))
@@ -862,6 +877,19 @@ class AppController:
                     self.page.update()
                 except Exception as exc:
                     logger.debug("Bootstrap page update skipped: %s", exc)
+                if not self._keyring_warned:
+                    from services.colab import cli_state
+
+                    if cli_state.keyring_fallback_used:
+                        self._keyring_warned = True
+                        show_notification(
+                            page=self.page,
+                            message=(
+                                "System keyring unavailable — sign-in is stored "
+                                "in the app's private file store."
+                            ),
+                            is_warning=True,
+                        )
 
     def _register_lifecycle_handlers(self):
         page = self.page

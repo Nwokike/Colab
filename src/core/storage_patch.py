@@ -146,6 +146,25 @@ def _is_keyrings_alt(candidate) -> bool:
     return type(candidate).__module__.startswith("keyrings.alt")
 
 
+def _select_file_keyring(storage_dir: str, *, expected: bool) -> None:
+    """Switch to the private file store without ever aborting boot.
+
+    ``expected`` is True for Android and headless Linux, where no OS keyring
+    exists. Anywhere else the switch is a downgrade and the UI is told once.
+    """
+    try:
+        _use_file_keyring(storage_dir)
+    except Exception:
+        # keyrings.alt is a declared dependency, but a broken install must
+        # leave the current backend in place rather than crash the launch.
+        logger.warning("File keyring backend unavailable", exc_info=True)
+        return
+    if not expected:
+        from services.colab.cli_state import note_keyring_fallback
+
+        note_keyring_fallback()
+
+
 def configure_keyring(storage_dir: str) -> None:
     """Select the keyring backend before any auth call.
 
@@ -158,7 +177,7 @@ def configure_keyring(storage_dir: str) -> None:
         sys.platform.startswith("linux")
         and not os.environ.get("DBUS_SESSION_BUS_ADDRESS")
     ):
-        _use_file_keyring(storage_dir)
+        _select_file_keyring(storage_dir, expected=True)
         return
     try:
         import keyring
@@ -170,7 +189,7 @@ def configure_keyring(storage_dir: str) -> None:
         if isinstance(backend, (FailKeyring, NullKeyring)) or _is_keyrings_alt(
             backend
         ):
-            _use_file_keyring(storage_dir)
+            _select_file_keyring(storage_dir, expected=False)
             return
         if isinstance(backend, ChainerBackend):
             # keyrings.alt is installed for the Android file store, but its
@@ -187,12 +206,12 @@ def configure_keyring(storage_dir: str) -> None:
                 and not _is_keyrings_alt(candidate)
             ]
             if not candidates:
-                _use_file_keyring(storage_dir)
+                _select_file_keyring(storage_dir, expected=False)
                 return
             keyring.set_keyring(candidates[0])
     except Exception:
         logger.warning("No OS keyring backend; using app storage", exc_info=True)
-        _use_file_keyring(storage_dir)
+        _select_file_keyring(storage_dir, expected=False)
 
 
 def _token_identity(token_json: str) -> tuple[str | None, str | None] | None:

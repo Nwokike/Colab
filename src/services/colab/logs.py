@@ -1,5 +1,4 @@
 import asyncio
-import os
 
 
 async def get_log_impl(
@@ -11,12 +10,9 @@ async def get_log_impl(
     """Get session history logs."""
 
     def _log():
-        from colab_cli.history import HistoryLogger
+        from services.colab.cli_state import history_logger
 
-        from core.storage_patch import resolve_storage_dir
-
-        h = HistoryLogger(log_dir=os.path.join(resolve_storage_dir(), "history"))
-        events = h.get_history(session_name)
+        events = history_logger().get_history(session_name)
         if event_type:
             events = [e for e in events if e.get("event_type") == event_type]
         if lines:
@@ -30,12 +26,9 @@ async def list_log_sessions_impl(service) -> list:
     """List session names that have history logs."""
 
     def _list():
-        from colab_cli.history import HistoryLogger
+        from services.colab.cli_state import history_logger
 
-        from core.storage_patch import resolve_storage_dir
-
-        h = HistoryLogger(log_dir=os.path.join(resolve_storage_dir(), "history"))
-        return h.list_sessions()
+        return history_logger().list_sessions()
 
     return await asyncio.to_thread(_list)
 
@@ -45,12 +38,10 @@ async def export_log_impl(service, session_name: str, output_path: str) -> bool:
 
     def _export():
         from colab_cli.converter import export_history
-        from colab_cli.history import HistoryLogger
 
-        from core.storage_patch import resolve_storage_dir
+        from services.colab.cli_state import history_logger
 
-        h = HistoryLogger(log_dir=os.path.join(resolve_storage_dir(), "history"))
-        events = h.get_history(session_name)
+        events = history_logger().get_history(session_name)
         if not events:
             return False
         export_history(events, session_name, output_path)

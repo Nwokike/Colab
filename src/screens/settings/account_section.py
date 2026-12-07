@@ -18,17 +18,12 @@ per-render dict would flash "Loading usage…" and refetch on each rebuild.
 
 from __future__ import annotations
 
-import asyncio
-import json
 import logging
-import os
-import shutil
 import time
 
 import flet as ft
 
 from core import constants, tokens
-from core.notifications import show_notification
 from core.state import state
 from core.styles import glass_card, section_header, tip_text
 from core.theme import AppColors
@@ -464,91 +459,6 @@ def build_account_section(page: ft.Page, state, services) -> ft.Column:
             )
         )
 
-    async def _on_pick_oauth(e=None):
-        """``--client-oauth-config``: copy a user-supplied OAuth client JSON."""
-        try:
-            files = await page.file_picker.pick_files(
-                allow_multiple=False,
-                file_type=ft.FilePickerFileType.CUSTOM,
-                allowed_extensions=["json"],
-                with_data=True,
-            )
-        except Exception as ex:
-            show_notification(page, f"File picker failed: {ex}", is_error=True)
-            return
-        if not files:
-            return
-        picked = files[0]
-        source = getattr(picked, "path", None)
-        payload = getattr(picked, "bytes", None)
-        if not source and not payload:
-            show_notification(page, "Could not read that file", is_error=True)
-            return
-
-        def _validate_and_copy(src: str | None, data: bytes | None) -> str:
-            from core.storage_patch import resolve_storage_dir
-
-            temp = None
-            try:
-                if data is not None:
-                    # Android/web return bytes, not a path.
-                    temp = os.path.join(resolve_storage_dir(), "oauth_pick.json")
-                    with open(temp, "wb") as handle:
-                        handle.write(data)
-                    src = temp
-                with open(src, encoding="utf-8") as handle:
-                    json.load(handle)
-                dest = os.path.join(resolve_storage_dir(), "oauth_config.json")
-                os.makedirs(os.path.dirname(dest), exist_ok=True)
-                try:
-                    shutil.copyfile(src, dest)
-                except shutil.SameFileError:
-                    pass
-                try:
-                    # The client config carries client_secret; keep it owner-only
-                    # like the CLI state files.
-                    os.chmod(dest, 0o600)
-                except OSError:
-                    logger.warning("Could not restrict permissions on %s", dest)
-                return dest
-            finally:
-                if temp and os.path.exists(temp):
-                    os.remove(temp)
-
-        try:
-            dest = await asyncio.to_thread(_validate_and_copy, source, payload)
-        except Exception as ex:
-            show_notification(
-                page, f"Not a valid OAuth client config: {ex}", is_error=True
-            )
-            return
-        state.oauth_client_config = dest
-        await services.storage.set(constants.STORAGE_OAUTH_CONFIG, dest)
-        from services.colab.cli_state import reset_client, reset_state
-
-        reset_state()
-        try:
-            await services.colab.clear_token()
-        except Exception:
-            logger.warning("Could not clear token after client change", exc_info=True)
-        reset_client()
-        show_notification(page, "OAuth client config updated — sign in again")
-        page.update()
-
-    async def _on_reset_oauth(e=None):
-        state.oauth_client_config = ""
-        await services.storage.set(constants.STORAGE_OAUTH_CONFIG, "")
-        from services.colab.cli_state import reset_client, reset_state
-
-        reset_state()
-        try:
-            await services.colab.clear_token()
-        except Exception:
-            logger.warning("Could not clear token after client reset", exc_info=True)
-        reset_client()
-        show_notification(page, "Using the bundled OAuth client — sign in again")
-        page.update()
-
     # ── Signed-in method display (OAuth2 only — no selector) ─────────────────
     current_tip = constants.TIP_AUTH_OAUTH2
 
@@ -656,59 +566,6 @@ def build_account_section(page: ft.Page, state, services) -> ft.Column:
                             ],
                             vertical_alignment=ft.CrossAxisAlignment.CENTER,
                             spacing=tokens.SPACE_LG,
-                        ),
-                        ft.Divider(height=tokens.SPACE_SM),
-                        # --client-oauth-config: the CLI global flag, used by
-                        # both our sign-in flow and State.get_credentials.
-                        ft.Row(
-                            controls=[
-                                ft.Icon(
-                                    ft.Icons.TUNE_ROUNDED,
-                                    size=tokens.ICON_LG,
-                                    color=ft.Colors.ON_SURFACE_VARIANT,
-                                ),
-                                ft.Column(
-                                    controls=[
-                                        ft.Text(
-                                            "OAuth client config",
-                                            size=tokens.FONT_MD,
-                                            weight=ft.FontWeight.W_500,
-                                        ),
-                                        tip_text(
-                                            os.path.basename(
-                                                getattr(
-                                                    state,
-                                                    "oauth_client_config",
-                                                    "",
-                                                )
-                                                or ""
-                                            )
-                                            if getattr(
-                                                state, "oauth_client_config", ""
-                                            )
-                                            else "Bundled with colab-cli"
-                                        ),
-                                    ],
-                                    spacing=tokens.SPACE_XXS,
-                                    expand=True,
-                                ),
-                                ft.TextButton(
-                                    "Choose",
-                                    on_click=lambda e: page.run_task(
-                                        _on_pick_oauth, e
-                                    ),
-                                ),
-                                ft.IconButton(
-                                    ft.Icons.RESTART_ALT_ROUNDED,
-                                    icon_size=tokens.ICON_SM,
-                                    tooltip="Use the bundled config",
-                                    on_click=lambda e: page.run_task(
-                                        _on_reset_oauth, e
-                                    ),
-                                ),
-                            ],
-                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                            spacing=tokens.SPACE_SM,
                         ),
                         ft.Divider(height=tokens.SPACE_SM),
                         # Re-Authenticate + Who Am I buttons

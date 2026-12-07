@@ -208,7 +208,6 @@ def test_configure_keyring_skips_keyrings_alt_chainer_backends(
     tmp_path, monkeypatch
 ):
     """keyrings.alt is an Android dependency; it must not win on desktop."""
-    from keyring.backends.chainer import ChainerBackend
     from keyrings.alt.file import PlaintextKeyring
 
     class FakeAltBackend:
@@ -216,12 +215,20 @@ def test_configure_keyring_skips_keyrings_alt_chainer_backends(
 
     FakeAltBackend.__module__ = "keyrings.alt.google"
     os_backend = object()
+
+    class FakeChainer:
+        # A plain list: patching the real classproperty would evaluate it and
+        # discover (and connect to) the live OS keyring.
+        backends: ClassVar[list] = [
+            PlaintextKeyring(),
+            FakeAltBackend(),
+            os_backend,
+        ]
+
     monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/fake-bus")
-    monkeypatch.setattr("keyring.get_keyring", lambda: ChainerBackend())
+    monkeypatch.setattr("keyring.get_keyring", lambda: FakeChainer())
     monkeypatch.setattr(
-        ChainerBackend,
-        "backends",
-        [PlaintextKeyring(), FakeAltBackend(), os_backend],
+        "keyring.backends.chainer.ChainerBackend", FakeChainer, raising=False
     )
     selected = []
     monkeypatch.setattr("keyring.set_keyring", selected.append)
@@ -282,6 +289,50 @@ def test_keyring_locked_does_not_downgrade(monkeypatch):
     with pytest.raises(KeyringLocked):
         cli_state.get_token_json()
     assert fallback == []
+
+
+def test_ensure_credentials_reports_a_locked_keyring(monkeypatch):
+    from keyring.errors import KeyringLocked
+
+    class Locked:
+        def get_password(self, *_args):
+            raise KeyringLocked("locked")
+
+    monkeypatch.setattr(cli_state, "_keyring", lambda: Locked())
+    monkeypatch.setattr(cli_state, "_credentials_checked_at", 0.0)
+
+    with pytest.raises(cli_state.AuthLockedError, match="keyring is locked"):
+        cli_state.ensure_credentials()
+
+
+def test_ensure_credentials_requires_a_token(monkeypatch):
+    class Empty:
+        def get_password(self, *_args):
+            return None
+
+    monkeypatch.setattr(cli_state, "_keyring", lambda: Empty())
+    monkeypatch.setattr(cli_state, "_credentials_checked_at", 0.0)
+
+    with pytest.raises(cli_state.AuthRequiredError):
+        cli_state.ensure_credentials()
+
+
+def test_check_auth_reports_a_locked_keyring_separately(monkeypatch):
+    """A locked keyring is not signed-out and not a Google outage."""
+    from keyring.errors import KeyringLocked
+
+    from services.colab import auth
+
+    def _locked():
+        raise KeyringLocked("locked")
+
+    monkeypatch.setattr("services.colab.cli_state.get_token_json", _locked)
+
+    result = asyncio.run(auth.check_auth_impl(None))
+
+    assert result["authenticated"] is False
+    assert result["status"] == "locked"
+    assert "Unlock" in result["error"]
 
 
 def _token(refresh: str = "r") -> str:

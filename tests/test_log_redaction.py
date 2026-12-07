@@ -33,6 +33,19 @@ def test_headers_and_oauth_fields_are_masked():
         assert "[redacted]" in masked, masked
 
 
+def test_quoted_dict_reprs_do_not_leak_headers():
+    """A logged headers dict prints quoted keys: {'Authorization': '…'}."""
+    for text, secret in (
+        ("{'x-colab-runtime-proxy-token': 'SECRET-DICT-TOKEN'}", "SECRET-DICT-TOKEN"),
+        ('{"X-Colab-Runtime-Proxy-Token": "SECRET-DICT-TOKEN2"}', "SECRET-DICT-TOKEN2"),
+        ("{'Authorization': 'Bearer SECRET-DICT-BEARER'}", "SECRET-DICT-BEARER"),
+        ("{'Cookie': 'session=SECRET-DICT-COOKIE'}", "SECRET-DICT-COOKIE"),
+    ):
+        masked = redact(text)
+        assert secret not in masked, masked
+        assert "[redacted]" in masked, masked
+
+
 def test_oauth_url_parameters_are_masked():
     text = "https://accounts.google.com/o/oauth2/auth?code=SECRET-CODE&state=SECRET-STATE"
     masked = redact(text)

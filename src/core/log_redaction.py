@@ -18,27 +18,34 @@ import re
 # Order matters: the specific Colab headers/tokens run before the generic
 # bearer rule, and the generic key/value rule runs last.
 _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    # Colab runtime proxy token, as a query parameter or header.
+    # Colab runtime proxy token, as a query parameter, header, or dict key
+    # (a repr prints ``{'x-colab-runtime-proxy-token': '…'}``).
     (
         re.compile(
-            r"(?i)((?:x-)?colab-runtime-proxy-token\s*[=:]\s*)[^&\s,;\"']+"
+            r"(?i)([\"']?(?:x-)?colab-runtime-proxy-token[\"']?\s*[=:]\s*[\"']?)"
+            r"[^\"'&\s,;}]+"
         ),
         r"\1[redacted]",
     ),
     (
-        re.compile(r"(?i)(x-goog-colab-token\s*[=:]\s*)[^\s,;\"']+"),
+        re.compile(
+            r"(?i)([\"']?x-goog-colab-token[\"']?\s*[=:]\s*[\"']?)"
+            r"[^\s,;\"'}]+"
+        ),
         r"\1[redacted]",
     ),
-    # Authorization / cookie headers.
+    # Authorization / cookie headers, including quoted dict keys.
     (
         re.compile(
-            r"(?i)((?:proxy-)?authorization\s*[=:]\s*)"
-            r"(?:bearer|basic)?\s*[^\s,;\"']+"
+            r"(?i)([\"']?(?:proxy-)?authorization[\"']?\s*[=:]\s*[\"']?"
+            r"(?:bearer|basic)?\s*)[^\s,;\"'}]+"
         ),
         r"\1[redacted]",
     ),
     (
-        re.compile(r"(?i)((?:set-)?cookie\s*[=:]\s*)[^\r\n]+"),
+        re.compile(
+            r"(?i)([\"']?(?:set-)?cookie[\"']?\s*[=:]\s*[\"']?)[^\r\n\"'}]+"
+        ),
         r"\1[redacted]",
     ),
     # OAuth query parameters in an authorization URL. Restricting this to

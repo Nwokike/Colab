@@ -15,7 +15,9 @@ async def init_impl(service) -> bool:
         def _init():
             from services.colab.cli_state import get_state
 
-            service._cli_state = get_state("oauth2")
+            # Build (and cache) the configured State once. The service keeps
+            # no separate copy; every caller goes through cli_state.
+            get_state("oauth2")
             service._cli_available = True
             return True
 
@@ -27,7 +29,11 @@ async def init_impl(service) -> bool:
 
 
 async def ensure_online_impl(service):
-    """Raise ConnectionError when Google services cannot be reached."""
+    """Gate a session operation on connectivity and a readable sign-in.
+
+    Raises ConnectionError when Google is unreachable, AuthLockedError when
+    the keyring is locked, or AuthRequiredError when nobody is signed in.
+    """
 
     def _check():
         try:
@@ -51,6 +57,14 @@ async def ensure_online_impl(service):
 
         raise ConnectionError(ERR_NETWORK)
 
+    # Every session operation calls this first. Checking the keyring here
+    # keeps colab_cli's own get_credentials() from falling into its
+    # interactive remote-OAuth flow (input()) when the keyring is locked or
+    # empty; the UI gets AuthLockedError/AuthRequiredError instead.
+    from services.colab.cli_state import ensure_credentials
+
+    await asyncio.to_thread(ensure_credentials)
+
 
 def _auth_status_for_error(exc: BaseException) -> str:
     """Classify only explicit credential rejection as signed out."""
@@ -67,13 +81,21 @@ def _auth_status_for_error(exc: BaseException) -> str:
 
 
 def _auth_error_message(exc: BaseException) -> str:
+    name = type(exc).__name__
+    if name in ("KeyringLocked", "AuthLockedError", "TimeoutError"):
+        return (
+            "Your system keyring is locked. Unlock it (or its login keyring) "
+            "and try again."
+        )
+    if name == "AuthRequiredError":
+        return "Sign in to Colab to continue."
     status_code = getattr(getattr(exc, "response", None), "status_code", None)
     status_code = status_code or getattr(exc, "code", None)
     if status_code is not None:
         return f"Google sign-in verification returned HTTP {status_code}. Try again."
     return (
         "Could not verify sign-in with Google "
-        f"({type(exc).__name__}). Check your connection and retry."
+        f"({name}). Check your connection and retry."
     )
 
 
@@ -85,13 +107,7 @@ def _verifier_path() -> str:
 
 
 def _client_config() -> dict:
-    """The OAuth client JSON: the chosen ``--client-oauth-config`` or bundled."""
-    from core.state import state
-
-    path = str(getattr(state, "oauth_client_config", "") or "").strip()
-    if path and os.path.exists(path):
-        with open(path, encoding="utf-8") as handle:
-            return json.load(handle)
+    """The OAuth client JSON bundled with colab-cli."""
     from importlib import resources
 
     return json.loads(
@@ -161,9 +177,28 @@ async def authenticate_oauth2_impl(service, code: str) -> dict:
                 logger.exception("Suppressed exception")
 
         # Same keyring entry the CLI reads (google-colab-cli / oauth_token).
-        set_token_json(creds.to_json())
+        # A locked keyring must fail here with a message the sign-in card can
+        # show, not surface as a bare KeyringLocked traceback.
+        from keyring.errors import KeyringLocked
+
+        try:
+            set_token_json(creds.to_json())
+        except KeyringLocked as exc:
+            raise RuntimeError(
+                "Your system keyring is locked. Unlock it and sign in again."
+            ) from exc
+        except TimeoutError as exc:
+            raise RuntimeError(
+                "The system keyring did not respond. Unlock it and sign in again."
+            ) from exc
+
         creds.refresh(Request())
-        set_token_json(creds.to_json())
+        try:
+            set_token_json(creds.to_json())
+        except Exception:
+            # The pre-refresh token is already stored and its refresh_token
+            # is valid; the next check refreshes it again.
+            logger.warning("Could not store the refreshed token", exc_info=True)
         from services.colab.cli_state import reset_client
 
         reset_client()
@@ -216,7 +251,16 @@ async def check_auth_impl(service) -> dict:
             }
 
         try:
-            token_json = get_token_json()
+            from keyring.errors import KeyringLocked
+
+            try:
+                token_json = get_token_json()
+            except (KeyringLocked, TimeoutError) as lock_err:
+                # A locked keyring is neither "signed out" nor a Google
+                # outage. Say what the user can actually do about it.
+                return result(
+                    False, "locked", error=_auth_error_message(lock_err)
+                )
             if not token_json:
                 return result(False, "unauthenticated")
             try:
@@ -245,8 +289,6 @@ async def check_auth_impl(service) -> dict:
                     return result(False, "unauthenticated")
                 try:
                     creds.refresh(_Req())
-                    # Persist the refreshed token in the shared keyring entry.
-                    set_token_json(creds.to_json())
                 except Exception as ref_err:
                     status = _auth_status_for_error(ref_err)
                     logger.warning(
@@ -262,6 +304,15 @@ async def check_auth_impl(service) -> dict:
                             if status == "unauthenticated"
                             else _auth_error_message(ref_err)
                         ),
+                    )
+                try:
+                    # Persist the refreshed token in the shared keyring entry.
+                    # A write failure must not turn a valid refreshed token
+                    # into a signed-out verdict.
+                    set_token_json(creds.to_json())
+                except Exception:
+                    logger.warning(
+                        "Could not persist the refreshed token", exc_info=True
                     )
 
             token = creds.token

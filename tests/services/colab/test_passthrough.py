@@ -1,25 +1,15 @@
-"""The colab-cli passthrough settings: --config and --client-oauth-config."""
+"""The colab-cli state paths and the `colab url` attach URL."""
 
 from __future__ import annotations
 
-from core.state import state
 from services.colab import cli_state
 
 
-def test_state_paths_follow_the_overrides(monkeypatch, tmp_path):
-    monkeypatch.setattr(state, "cli_config_path", str(tmp_path / "sessions.json"))
-    monkeypatch.setattr(state, "oauth_client_config", str(tmp_path / "oauth.json"))
-
-    assert cli_state.sessions_path() == str(tmp_path / "sessions.json")
-    assert cli_state.oauth_config_path() == str(tmp_path / "oauth.json")
-
-
-def test_state_paths_fall_back_to_app_storage(monkeypatch):
-    monkeypatch.setattr(state, "cli_config_path", "")
-    monkeypatch.setattr(state, "oauth_client_config", "")
-
+def test_state_paths_live_in_app_storage():
     assert cli_state.sessions_path().endswith("sessions.json")
     assert cli_state.oauth_config_path().endswith("oauth_config.json")
+    assert cli_state.sessions_path().startswith(cli_state.storage_root())
+    assert cli_state.oauth_config_path().startswith(cli_state.storage_root())
 
 
 def test_connect_url_attaches_the_frontend_to_the_runtime():

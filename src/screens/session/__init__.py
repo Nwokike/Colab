@@ -202,11 +202,6 @@ def SessionScreen(session_name: str, mode: str, on_back) -> ft.Control:
             page, state, session_env_override, on_save=lambda _env: None
         )
 
-    def _open_ssh_access(e=None):
-        from screens.session.ssh_access import show_ssh_access
-
-        show_ssh_access(page, services, state, session_name)
-
     async def _open_in_colab(e=None):
         """``colab url``: attach the web UI to THIS CLI session."""
         try:
@@ -271,7 +266,6 @@ def SessionScreen(session_name: str, mode: str, on_back) -> ft.Control:
                 snack=controller.show_snack,
             ),
             on_open_browser=lambda e: page.run_task(_open_in_colab, e),
-            on_ssh_access=_open_ssh_access,
             on_view_logs=lambda e: controller.open_history(session_name),
             on_restart=_on_restart,
             on_stop=_on_stop,

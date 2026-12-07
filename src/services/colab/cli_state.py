@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
+import time
 
 logger = logging.getLogger("colab_cli_state")
 
@@ -29,30 +30,14 @@ def storage_root() -> str:
     return resolve_storage_dir()
 
 
-def _app_state():
-    from core.state import state
-
-    return state
-
-
 def sessions_path() -> str:
-    """``--config``: the chosen state file, or app storage/sessions.json."""
-    override = str(getattr(_app_state(), "cli_config_path", "") or "").strip()
-    return (
-        os.path.abspath(os.path.expanduser(override))
-        if override
-        else os.path.join(storage_root(), "sessions.json")
-    )
+    """The CLI state file, in app storage (``--config``)."""
+    return os.path.join(storage_root(), "sessions.json")
 
 
 def oauth_config_path() -> str:
-    """``--client-oauth-config``: the chosen JSON, or the app default path."""
-    override = str(getattr(_app_state(), "oauth_client_config", "") or "").strip()
-    return (
-        os.path.abspath(os.path.expanduser(override))
-        if override
-        else os.path.join(storage_root(), "oauth_config.json")
-    )
+    """The CLI OAuth client config path (app storage; bundled fallback)."""
+    return os.path.join(storage_root(), "oauth_config.json")
 
 
 def history_dir() -> str:
@@ -93,17 +78,6 @@ def get_state(auth_method: str = "oauth2"):
         return _state
 
 
-def reset_state() -> None:
-    """Drop the cached State so the next call re-reads the chosen paths.
-
-    Used after ``--config`` / ``--client-oauth-config`` changes.
-    """
-    global _state, _state_class
-    with _lock:
-        _state = None
-        _state_class = None
-
-
 def history_logger():
     """The shared ``HistoryLogger`` writing to app storage."""
     from colab_cli.history import HistoryLogger
@@ -131,6 +105,29 @@ def _keyring_ids() -> tuple[str, str]:
 
 
 _KEYRING_TIMEOUT_SEC = 5.0
+
+# A keyring fallback that is NOT the expected Android/headless file backend.
+# Set when a real OS keyring failed and the app switched to the plaintext
+# file store; main shows one warning per boot so the downgrade is not silent.
+keyring_fallback_used = False
+
+
+class AuthLockedError(RuntimeError):
+    """The OS keyring is locked or did not answer; the user must unlock it."""
+
+
+class AuthRequiredError(RuntimeError):
+    """No saved sign-in exists; the user must sign in."""
+
+
+class AuthUnavailableError(RuntimeError):
+    """The saved sign-in could not be read (keyring backend failure)."""
+
+
+def note_keyring_fallback() -> None:
+    """Record that a real OS keyring failed and the plaintext store is used."""
+    global keyring_fallback_used
+    keyring_fallback_used = True
 
 
 def _run_with_timeout(func, timeout: float | None = None):
@@ -184,17 +181,63 @@ def _call_keyring(method: str, *args):
     except Exception:
         from core.storage_patch import _use_file_keyring, resolve_storage_dir
 
-        logger.warning("OS keyring failed; using app storage", exc_info=True)
+        logger.warning(
+            "OS keyring failed; tokens will be stored in the app's private "
+            "plaintext file store",
+            exc_info=True,
+        )
+        note_keyring_fallback()
         _use_file_keyring(resolve_storage_dir())
         return _run_with_timeout(_do)
 
 
 def reset_client() -> None:
     """Forget the cached AuthorizedSession after a token change."""
+    global _credentials_checked_at
     with _lock:
         if _state is not None:
             _state._client = None
             _state._sessions = None
+    _credentials_checked_at = 0.0
+
+
+_CREDENTIAL_CHECK_TTL_SEC = 2.0
+_credentials_checked_at = 0.0
+
+
+def ensure_credentials() -> None:
+    """Fail fast when a session operation would otherwise prompt or hang.
+
+    colab_cli's ``get_credentials`` falls back to an interactive remote OAuth
+    flow (``input()``) when the keyring cannot be read. In a packaged app that
+    either blocks a worker thread or dies with "lost sys.stdin". Every session
+    operation checks here first, so the UI gets a clear, actionable error
+    instead of the CLI's prompt.
+    """
+    global _credentials_checked_at
+    if time.monotonic() - _credentials_checked_at < _CREDENTIAL_CHECK_TTL_SEC:
+        return
+    from keyring.errors import KeyringLocked
+
+    try:
+        token = get_token_json()
+    except KeyringLocked as exc:
+        raise AuthLockedError(
+            "Your system keyring is locked. Unlock it (or its login keyring) "
+            "and try again."
+        ) from exc
+    except TimeoutError as exc:
+        raise AuthLockedError(
+            "The system keyring did not respond. Unlock it and try again."
+        ) from exc
+    except Exception as exc:
+        raise AuthUnavailableError(
+            "Could not read the saved sign-in from the system keyring. "
+            "Check the keyring and try again."
+        ) from exc
+    if not token:
+        raise AuthRequiredError("Sign in to Colab to continue.")
+    _credentials_checked_at = time.monotonic()
 
 
 def get_token_json() -> str | None:
@@ -205,12 +248,15 @@ def get_token_json() -> str | None:
 
 def set_token_json(token_json: str) -> None:
     """Persist the OAuth token JSON in the same entry the CLI uses."""
+    global _credentials_checked_at
     service, username = _keyring_ids()
     _call_keyring("set_password", service, username, token_json)
+    _credentials_checked_at = 0.0
 
 
 def delete_token() -> bool:
     """Delete the stored token. False when there was none."""
+    global _credentials_checked_at
     from keyring.errors import PasswordDeleteError
 
     service, username = _keyring_ids()
@@ -219,3 +265,5 @@ def delete_token() -> bool:
         return True
     except PasswordDeleteError:
         return False
+    finally:
+        _credentials_checked_at = 0.0

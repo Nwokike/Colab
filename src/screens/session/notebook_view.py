@@ -533,7 +533,9 @@ def NotebookView(
             await services.colab.exec_code(
                 cell.source,
                 session_name,
-                timeout=float(state.default_timeout),
+                # Cells run until they finish or Stop is pressed; the idle
+                # timeout applies to batch work, not the notebook.
+                timeout=0,
                 auth_method=state.auth_method,
                 on_output=_on_output,
                 intercept_oauth=True,

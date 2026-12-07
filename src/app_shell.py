@@ -314,14 +314,39 @@ def AppShell() -> Control:
         )
 
     # ── 3. Offline Mode ───────────────────────────────────────────────────────
-    if (not state.is_online or state.auth_status == "unavailable") and not (
-        state.active_subview
-    ):
+    if (
+        not state.is_online
+        or state.auth_status in ("unavailable", "locked")
+    ) and not state.active_subview:
 
         async def _on_retry():
             try:
                 await services.colab._ensure_online()
             except Exception as exc:
+                from services.colab.cli_state import (
+                    AuthLockedError,
+                    AuthRequiredError,
+                    AuthUnavailableError,
+                )
+
+                if isinstance(exc, (AuthLockedError, AuthUnavailableError)):
+                    # Reachable, but the keyring is locked: not a network
+                    # problem, and retrying will not fix it.
+                    state.is_online = True
+                    state.connectivity_status = "online"
+                    state.auth_status = "locked"
+                    state.auth_error = str(exc)
+                    logger.warning("Retry blocked by a locked keyring")
+                    controller.show_snack(state.auth_error, is_error=True)
+                    page.update()
+                    return
+                if isinstance(exc, AuthRequiredError):
+                    state.is_online = True
+                    state.connectivity_status = "online"
+                    state.auth_status = "unauthenticated"
+                    state.auth_error = ""
+                    page.update()
+                    return
                 state.is_online = False
                 state.connectivity_status = "offline"
                 if state.auth_status == "unavailable":
@@ -360,7 +385,7 @@ def AppShell() -> Control:
                 )
             state.auth_status = auth_status
             state.auth_error = auth_info.get("error", "")
-            if auth_status == "unavailable":
+            if auth_status in ("unavailable", "locked"):
                 controller.show_snack(state.auth_error, is_error=True)
             else:
                 state.is_authenticated = bool(auth_info.get("authenticated", False))
@@ -377,17 +402,20 @@ def AppShell() -> Control:
                 )
             page.update()
 
+        keyring_locked = state.auth_status == "locked"
         verification_unavailable = state.auth_status == "unavailable"
         return OfflineFlow(
             on_retry=lambda: page.run_task(_on_retry),
             title=(
-                "Sign-in verification unavailable"
+                "System keyring locked"
+                if keyring_locked
+                else "Sign-in verification unavailable"
                 if verification_unavailable
                 else "No internet connection"
             ),
             message=(
                 state.auth_error
-                if verification_unavailable
+                if keyring_locked or verification_unavailable
                 else "Check your network and try again.\n"
                 "You need a connection to sign in and manage sessions."
             ),

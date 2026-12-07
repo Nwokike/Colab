@@ -68,6 +68,12 @@ def _to_cell_output(out: dict) -> dict:
     return {"type": otype or "unknown", **out}
 
 
+# How long to wait for the shell reply after the kernel reports idle. The
+# reply is sent immediately after idle; a missing one means the socket is
+# wedged, not that the code is slow.
+_SHELL_REPLY_TIMEOUT_SEC = 15.0
+
+
 def _stream_interactive(
     runtime,
     code: str,
@@ -75,15 +81,19 @@ def _stream_interactive(
     on_output: Callable | None,
     stdin_hook: Callable | None,
     cancel_event,
+    timeout: float | None = None,
 ) -> list[dict]:
     """Slice-polled kernel loop with stdin, cancellation and connection checks.
 
     ``jupyter_kernel_client``'s ``execute_interactive`` waits on an event a
     closed websocket does not set (and busy-polls once its deadline passes), so
     a dropped socket could stall the caller. This is colab_cli 0.8.0's streaming
-    pattern plus the stdin channel. There is no wall-clock timeout here:
-    interactive runs end on idle, cancellation, or a lost kernel, and the UI
-    offers Stop.
+    pattern plus the stdin channel.
+
+    ``timeout`` is an idle limit: how long to wait for the next output or
+    stdin request. ``None`` or ``0`` means no limit (cells and scripts run
+    until Stop); a positive value bounds auth/mount dialogs. The shell reply
+    after idle is always bounded separately.
     """
     import queue
     import threading
@@ -93,6 +103,27 @@ def _stream_interactive(
     outputs: list[dict] = []
     client = runtime.kernel_client._manager.client
     msg_id = client.execute(code, allow_stdin=True)
+    idle = timeout if timeout and timeout > 0 else None
+    last_activity = time.monotonic()
+
+    def _idle_remaining() -> float | None:
+        """Seconds left before the idle limit, or None when unlimited."""
+        if idle is None:
+            return None
+        return idle - (time.monotonic() - last_activity)
+
+    def _check_idle():
+        remaining = _idle_remaining()
+        if remaining is not None and remaining <= 0:
+            raise TimeoutError(
+                f"No output from the kernel for {idle:g}s. "
+                "Press Stop, or raise the timeout in Settings."
+            )
+
+    def _next_wait() -> float:
+        """One slice, shortened to the remaining idle budget."""
+        remaining = _idle_remaining()
+        return 1.0 if remaining is None else max(0.0, min(1.0, remaining))
 
     def _interrupt():
         try:
@@ -129,15 +160,18 @@ def _stream_interactive(
         if not client.connection_ready.is_set():
             raise RuntimeError("Connection was lost.")
         _check_cancel()
+        _check_idle()
         request = _pending_stdin()
         if request is not None:
             if stdin_hook is not None:
                 stdin_hook(request)
             else:
                 _send_empty_reply(request)
+            # Waiting for the user is not the kernel being silent.
+            last_activity = time.monotonic()
             continue
         try:
-            msg = client.get_iopub_msg(timeout=1.0)
+            msg = client.get_iopub_msg(timeout=_next_wait())
         except (queue.Empty, TimeoutError):
             continue
         header = msg.get("header") or {}
@@ -151,6 +185,7 @@ def _stream_interactive(
             )
         if (msg.get("parent_header") or {}).get("msg_id") != msg_id:
             continue
+        last_activity = time.monotonic()
         new_indexes = default_output_hook(outputs, msg)
         if on_output and new_indexes:
             for index in sorted(new_indexes):
@@ -161,12 +196,19 @@ def _stream_interactive(
         ) == "idle":
             break
 
+    reply_deadline = time.monotonic() + _SHELL_REPLY_TIMEOUT_SEC
     while True:
         if not client.connection_ready.is_set():
             raise RuntimeError("Connection was lost.")
         _check_cancel()
+        remaining = reply_deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(
+                "The kernel finished but did not send its result. "
+                "Reopen the session to reconnect."
+            )
         try:
-            reply = client.get_shell_msg(timeout=1.0)
+            reply = client.get_shell_msg(timeout=min(1.0, remaining))
         except (queue.Empty, TimeoutError):
             continue
         if (reply.get("parent_header") or {}).get("msg_id") == msg_id:
@@ -203,10 +245,11 @@ async def exec_code_impl(
     """Execute Python code in a session.
 
     ``interactive`` selects the kernel path: a cell, script or auth dialog
-    streams through the app's slice-polled loop (``_stream_interactive``) and
-    runs until done/cancel; batch work (AI tools, installs, zip, keep-alive)
-    uses colab_cli's ``execute_code`` with its idle timeout. ``timeout`` only
-    applies to batch work — interactive runs are ended by the UI's Stop.
+    streams through the app's slice-polled loop (``_stream_interactive``);
+    batch work (AI tools, installs, zip, keep-alive) uses colab_cli's
+    ``execute_code``. For both paths ``timeout`` is an idle limit (no new
+    output for N seconds); ``0`` disables it. Cells and scripts pass 0 and are
+    ended by Stop; mount/auth pass 600.
 
     `env` maps KEY -> VALUE for remote-kernel environment injection (upstream
     `colab run/exec --env` analog). Values travel to the kernel ONLY — history
@@ -286,9 +329,10 @@ async def exec_code_impl(
 
         for attempt in range(2):
             try:
-                # No timeout: an idle limit here fires behind a still-running
-                # cell. The preflight is two fast statements.
-                runtime.execute_code(preflight_code)
+                # Bounded: the preflight is two fast statements, so a long
+                # silence means a wedged/running kernel, not slow code. 120 s
+                # still absorbs a previous cell that is finishing.
+                runtime.execute_code(preflight_code, timeout=120.0)
                 break
             except Exception as e:
                 from colab_cli.utils import is_terminal_error
@@ -309,7 +353,7 @@ async def exec_code_impl(
                     "verify the runtime in Colab before retrying."
                 ) from e
 
-        service._active_runtime = runtime
+        service._track_runtime(runtime)
         s.running = "exec(code)"
         s.last_execution = (
             "code",
@@ -488,6 +532,7 @@ async def exec_code_impl(
                 on_output=on_output,
                 stdin_hook=wrapped_user_stdin_hook,
                 cancel_event=service._cancel_event,
+                timeout=timeout,
             )
 
         def _execute_main():
@@ -535,8 +580,10 @@ async def exec_code_impl(
                         fresh = load_session_fresh(st, session_name)
                         if fresh:
                             s = fresh
+                            old_runtime = runtime
                             runtime = _new_runtime()
-                            service._active_runtime = runtime
+                            service._untrack_runtime(old_runtime)
+                            service._track_runtime(runtime)
                             if intercept_oauth:
                                 runtime.colab_request_hook = drivefs_hook
                             continue
@@ -571,7 +618,7 @@ async def exec_code_impl(
                 )
                 return outputs
         finally:
-            service._active_runtime = None
+            service._untrack_runtime(runtime)
             if intercept_oauth and runtime:
                 runtime.colab_request_hook = None
             s.running = None

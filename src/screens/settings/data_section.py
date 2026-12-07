@@ -35,20 +35,11 @@ def build_data_section(page: ft.Page, state, services) -> ft.Column:
                     constants.STORAGE_LOG_FORMAT,
                     constants.STORAGE_LOGTOSTDERR,
                     constants.STORAGE_DRIVE_MOUNT_PATH,
-                    constants.STORAGE_OAUTH_CONFIG,
-                    constants.STORAGE_CLI_CONFIG,
                 ]:
                     try:
                         await services.storage.delete(key)
                     except Exception:
                         logger.exception("Suppressed exception")
-                # The running session still holds the old path/client values.
-                from core.state import state as app_state
-                from services.colab.cli_state import reset_state
-
-                app_state.oauth_client_config = ""
-                app_state.cli_config_path = ""
-                reset_state()
                 show_notification(page, "✅ Local preferences and cache cleared.")
             except Exception as ex:
                 show_notification(page, f"❌ Clear failed: {ex}", is_error=True)

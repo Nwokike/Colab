@@ -39,10 +39,6 @@ STORAGE_KEEP_ALIVE_ON_DISCONNECT = "colab_keep_alive_on_disconnect"
 STORAGE_LOG_FORMAT = "colab_log_format"
 STORAGE_DRIVE_MOUNT_PATH = "colab_drive_mount_path"
 STORAGE_LOGTOSTDERR = "colab_logtostderr"
-# colab-cli global --client-oauth-config (empty = the bundled config).
-STORAGE_OAUTH_CONFIG = "colab_oauth_config"
-# colab-cli global --config (empty = app storage/sessions.json).
-STORAGE_CLI_CONFIG = "colab_cli_config"
 # Usage cache (account data, NOT local prefs): survives Clear Local Data by
 # design — data_section.py deliberately omits these keys. TTL enforced in
 # code (usage_cache.CACHE_TTL_SEC). Retired-key policy: removal means stop
@@ -55,6 +51,10 @@ STORAGE_USAGE_UPDATED_AT = "colab_usage_updated_at"
 # router base URL points at an OpenAI-compatible endpoint; the bundled SKILL.md
 # is injected into the system prompt — always, because there is no off switch.
 STORAGE_AI_MODEL = "colab_ai_model"
+# How hard the model thinks before answering. Both DDGS and lm-router expose
+# this; "auto" sends nothing, so the router's own default applies.
+STORAGE_AI_THINKING = "colab_ai_thinking"
+THINKING_DEPTHS = ("auto", "minimal", "low", "medium", "high")
 # The router URL is an ADVANCED OVERRIDE. When empty the app probes 8082..8092
 # and embeds its own router, which is the normal path — see services/router.py.
 STORAGE_AI_ROUTER_URL = "colab_ai_router_url"

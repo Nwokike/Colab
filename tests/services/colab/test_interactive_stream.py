@@ -62,7 +62,7 @@ class FakeWS:
         )
 
 
-def _stream(ws, *, on_output=None, stdin_hook=None, cancel=None):
+def _stream(ws, *, on_output=None, stdin_hook=None, cancel=None, timeout=None):
     kernel_client = SimpleNamespace(
         _manager=SimpleNamespace(client=ws),
         interrupt=ws.interrupt,
@@ -74,6 +74,7 @@ def _stream(ws, *, on_output=None, stdin_hook=None, cancel=None):
         on_output=on_output,
         stdin_hook=stdin_hook,
         cancel_event=cancel or threading.Event(),
+        timeout=timeout,
     )
 
 
@@ -179,3 +180,21 @@ def test_error_reply_is_synthesized_and_forwarded():
     assert outputs[-1]["output_type"] == "error"
     assert outputs[-1]["ename"] == "ValueError"
     assert seen[-1]["type"] == "error"
+
+
+def test_idle_timeout_bounds_a_silent_kernel():
+    """A positive timeout fails after a quiet period; 0 means no limit."""
+    ws = FakeWS()
+
+    with pytest.raises(TimeoutError, match="No output from the kernel"):
+        _stream(ws, timeout=0.05)
+
+
+def test_shell_reply_after_idle_is_bounded(monkeypatch):
+    """A missing execute_reply must not loop forever after idle."""
+    monkeypatch.setattr(execution, "_SHELL_REPLY_TIMEOUT_SEC", 0.05)
+    ws = FakeWS()
+    ws.iopub.put(_idle())
+
+    with pytest.raises(TimeoutError, match="did not send its result"):
+        _stream(ws)

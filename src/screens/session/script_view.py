@@ -27,7 +27,7 @@ from components.notebook_cell.output import (
     output_panel_height,
     parse_outputs_to_controls,
 )
-from core import constants, tokens
+from core import tokens
 from services.colab.text_files import upload_text_file
 from services.script_runner import build_run_file_payload
 from state import AppStateCtx, ControllerMethodsCtx, ServiceCtx
@@ -90,7 +90,9 @@ def ScriptView(
             await services.colab.exec_code(
                 code,
                 session_name,
-                timeout=float(state.default_timeout),
+                # Scripts run until they finish or Stop is pressed; the idle
+                # timeout applies to batch work, not the editor.
+                timeout=0,
                 auth_method=state.auth_method,
                 on_output=_append_output,
                 intercept_oauth=True,
@@ -129,90 +131,6 @@ def ScriptView(
         never prints still ends.
         """
         services.colab.cancel()
-
-    async def _run_fresh(keep: bool):
-        """`colab run`: a fresh VM for this script, then release it."""
-        set_is_running(True)
-        set_outputs([])
-
-        def _created(name: str):
-            _append_output({"type": "stream", "text": f"Fresh VM {name}\n"})
-
-        try:
-            from services.fresh_vm import run_on_fresh_vm
-
-            await run_on_fresh_vm(
-                services.colab,
-                state,
-                build_run_file_payload(text),
-                keep=keep,
-                on_output=_append_output,
-                env=_effective_env() or None,
-                on_created=_created,
-            )
-        except Exception as exc:
-            logger.warning("Fresh-VM run failed: %s", exc)
-            _append_output(
-                {
-                    "type": "error",
-                    "ename": type(exc).__name__,
-                    "evalue": str(exc),
-                    "traceback": [str(exc)],
-                }
-            )
-        finally:
-            set_is_running(False)
-
-    def _fresh_vm_dialog(e=None):
-        if is_running:
-            return
-        if not (text or "").strip():
-            controller.show_snack("Script is empty.", is_error=True)
-            return
-        keep = ft.Switch(value=False, label="Keep the VM after the run")
-        gpu = getattr(state, "default_gpu", "") or ""
-        tpu = getattr(state, "default_tpu", "") or ""
-        high_mem = bool(getattr(state, "default_high_mem", False))
-        paid = gpu in constants.PAID_TIER_GPU or tpu.lower() == "v6e1" or high_mem
-        confirm = ft.Checkbox(
-            label="This may use paid compute units",
-            value=not paid,
-            visible=paid,
-        )
-
-        def _start(_e=None):
-            if paid and not confirm.value:
-                controller.show_snack(
-                    "Confirm the paid compute choice first.", is_error=True
-                )
-                return
-            page.pop_dialog()
-            page.run_task(_run_fresh, bool(keep.value))
-
-        page.show_dialog(
-            ft.AlertDialog(
-                title=ft.Text("Run on a fresh VM"),
-                content=ft.Column(
-                    [
-                        ft.Text(
-                            "Provisions a new Colab runtime with the current "
-                            "hardware defaults, runs this script, then stops "
-                            "it unless you keep it.",
-                            size=tokens.FONT_SM,
-                        ),
-                        confirm,
-                        keep,
-                    ],
-                    tight=True,
-                    spacing=tokens.SPACE_MD,
-                    width=460,
-                ),
-                actions=[
-                    ft.TextButton("Cancel", on_click=lambda e: page.pop_dialog()),
-                    ft.FilledButton("Run", on_click=_start),
-                ],
-            )
-        )
 
     async def _save_to_session(e=None):
         """Write this document to its path on the session VM.
@@ -314,12 +232,6 @@ def ScriptView(
                         on_click=_stop,
                         disabled=not is_running,
                     ),
-                    ft.OutlinedButton(
-                        "Fresh VM",
-                        icon=ft.Icons.CLOUD_ROUNDED,
-                        on_click=_fresh_vm_dialog,
-                        disabled=is_running,
-                    ),
                     ft.FilledTonalButton(
                         "Save to Colab",
                         icon=ft.Icons.CLOUD_UPLOAD_ROUNDED,
@@ -333,6 +245,10 @@ def ScriptView(
                     ),
                 ],
                 spacing=tokens.SPACE_SM,
+                # Three buttons plus the spinner do not fit a phone width in
+                # one line; wrap instead of clipping the last action.
+                wrap=True,
+                run_spacing=tokens.SPACE_XS,
             ),
             # The sticky banner, in the spot that is empty here but holds the
             # code/markdown selector in a notebook tab. Pooled (Sherlock): one

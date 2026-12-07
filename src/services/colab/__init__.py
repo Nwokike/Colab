@@ -17,10 +17,21 @@ class ColabService:
 
     def __init__(self):
         self._cli_available = False
-        self._cli_state = None
         self._cancel_event = threading.Event()
-        self._active_runtime = None
+        # A set, not one slot: an assistant tool run and a cell can overlap,
+        # and each runtime must be interruptible. Guarded because exec runs
+        # in worker threads while cancel() is called from the UI thread.
+        self._active_runtimes: set = set()
+        self._active_runtimes_lock = threading.Lock()
         self.default_stdin_hook: Callable | None = None
+
+    def _track_runtime(self, runtime) -> None:
+        with self._active_runtimes_lock:
+            self._active_runtimes.add(runtime)
+
+    def _untrack_runtime(self, runtime) -> None:
+        with self._active_runtimes_lock:
+            self._active_runtimes.discard(runtime)
 
     @property
     def is_available(self) -> bool:
@@ -297,22 +308,26 @@ class ColabService:
 
     def cancel(self):
         self._cancel_event.set()
-        runtime = self._active_runtime
-        # Only interrupt an already-connected kernel: reading
+        with self._active_runtimes_lock:
+            runtimes = list(self._active_runtimes)
+
+        # A cell blocked in a silent computation never reaches the output
+        # hook, so the browser-side flag alone cannot stop it. Interrupt
+        # off the UI loop: `interrupt()` is a blocking HTTP call with a
+        # 10 s timeout. Only touch an already-connected client — reading
         # `runtime.kernel_client` would start a new connection here.
-        client = getattr(runtime, "_kernel_client", None) if runtime else None
-        if client is not None:
-            # A cell blocked in a silent computation never reaches the output
-            # hook, so the browser-side flag alone cannot stop it. Interrupt
-            # off the UI loop: `interrupt()` is a blocking HTTP call with a
-            # 10 s timeout.
-            def _interrupt() -> None:
+        def _interrupt_all() -> None:
+            for runtime in runtimes:
+                client = getattr(runtime, "_kernel_client", None)
+                if client is None:
+                    continue
                 try:
                     client.interrupt()
                 except Exception:
                     logger.warning("Kernel interrupt failed", exc_info=True)
 
-            threading.Thread(target=_interrupt, daemon=True).start()
+        if runtimes:
+            threading.Thread(target=_interrupt_all, daemon=True).start()
 
     def _resolve_session(self, st) -> str:
         from services.colab.session_ops import _store_call
