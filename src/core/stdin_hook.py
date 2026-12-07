@@ -173,6 +173,15 @@ def show_stdin_dialog(
         modal=True,
     )
 
+    def _on_dismiss(e=None):
+        # Android system Back pops the dialog route directly. Unblock the
+        # kernel with an empty reply instead of letting the worker wait out
+        # the 300 s timeout with no visible dialog.
+        user_input["value"] = ""
+        input_event.set()
+
+    dialog.on_dismiss = _on_dismiss
+
     async def _show():
         if cancel_event is not None and cancel_event.is_set():
             return

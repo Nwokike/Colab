@@ -1035,31 +1035,56 @@ class AppController:
 
         page.on_app_lifecycle_state_change = _on_lifecycle_change
 
-        # Android hardware BACK: close the active subview (session/history)
-        # before letting the system pop the root view.
+        # Android system BACK: Flet 1.1.4's View.can_pop/on_confirm_pop
+        # (AnimePahe's pattern). The root blocks the blind pop, resolves what
+        # Back means, and lets Android finish only at the dashboard root.
         #
-        # The assistant rides its own view above the shell, so BACK while it is
-        # open must minimise it — keeping a running turn and its transcript
-        # alive — rather than tear it down or pop the shell underneath. This
-        # case is checked first because the chat view is the topmost one.
-        async def _on_view_pop(e):
-            if len(page.views) > 1 and page.views[-1].route == "/assistant":
-                from screens.assistant_view import shutdown_assistant
+        # The old page.on_view_pop tore the assistant down on every Back and
+        # left the root pop unanswered, so Android could blank the app. The
+        # assistant is its own View and carries its own confirm handler; the
+        # branch below is only a safety net for a view left on top.
+        #
+        # Dialogs need no handling here: Flutter pops the dialog route before
+        # this view confirmation runs, and the stdin dialog unblocks itself in
+        # its on_dismiss.
+        async def _confirm_shell_pop(e):
+            should_pop = False
+            try:
+                from core.back_nav import back_target
 
-                session = getattr(page, "_assistant_session", None)
-                if session is not None:
-                    session.close()  # minimize, not shut down
-            else:
-                shutdown_assistant(page)
+                target = back_target(
+                    active_subview=state.active_subview,
+                    current_tab=state.current_tab,
+                    view_count=len(page.views),
+                )
+                if target == "home":
+                    # Session/files/history, or a non-Home tab -> dashboard.
+                    self._navigate("/home")
+                elif target == "assistant":
+                    session = getattr(page, "_assistant_session", None)
+                    if session is not None:
+                        session.close()  # minimize, keep the transcript
+                else:
+                    # Home dashboard/onboarding -> let Android finish.
+                    should_pop = True
+            except Exception:
+                logger.debug("system-back handling failed", exc_info=True)
+            finally:
+                # Always answer the pending confirm: an unanswered one leaves
+                # the Dart completer waiting for minutes.
+                try:
+                    await e.control.confirm_pop(should_pop)
+                except Exception:
+                    logger.debug("system-back confirm failed", exc_info=True)
+
+        try:
+            shell_view = page.views[0]
+            shell_view.can_pop = False
+            shell_view.on_confirm_pop = _confirm_shell_pop
+            page.on_view_pop = None
             page.update()
-            return
-            if state.active_subview:
-                self._navigate("/home")
-            elif len(page.views) > 1:
-                page.views.pop()
-                page.route = page.views[-1].route
-
-        page.on_view_pop = _on_view_pop
+        except Exception:
+            logger.debug("system-back confirm install failed", exc_info=True)
 
     async def _wakelock_set(self, on: bool) -> None:
         """Enable/disable the screen wakelock; never crash the app over it."""

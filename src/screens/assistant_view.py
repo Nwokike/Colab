@@ -502,6 +502,10 @@ class ChatSession:
             ],
             padding=0,
             spacing=0,
+            # Android system Back must minimize this retained view, not pop
+            # the Flutter route blind (that leaves assistant_open behind).
+            can_pop=False,
+            on_confirm_pop=self._on_confirm_pop,
         )
         self._render()
         self._refresh_credits()
@@ -642,6 +646,18 @@ class ChatSession:
         except Exception:
             self.state.assistant_open = False
             self.state.assistant_minimized = True
+
+    async def _on_confirm_pop(self, e) -> None:
+        """Android system Back while the chat view is on top.
+
+        Cancel Flutter's own pop, then run the same minimize path as the
+        header arrow so the retained session and its view stay in sync.
+        """
+        try:
+            await e.control.confirm_pop(False)
+        except Exception:
+            logger.debug("assistant back confirm failed", exc_info=True)
+        self.close()
 
     def shutdown(self) -> None:
         """Tear the session down before Flet releases the page."""
