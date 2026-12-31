@@ -21,21 +21,16 @@ Architecture notes (v2.0.1):
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
-import threading
 from collections import deque
 from collections.abc import Callable
 
 import flet as ft
-from flet_terminal import (
-    Terminal,
-    TerminalCursorType,
-    TerminalKey,
-    TerminalStyle,
-    TerminalTheme,
-)
+from flet_terminal import BUILTIN_THEMES, MobileTerminal, Terminal
 
 from components.native_ad import pooled_native_ad
+from components.shortcuts_help import open_shortcuts_help
 from core import tokens
 from core.markdown_safe import safe_markdown
 from core.state import state as app_state
@@ -44,128 +39,13 @@ from state import ServiceCtx
 
 logger = logging.getLogger("colab")
 
-
-def _color(value: str) -> str:
-    """Normalize a 6-digit hex color to xterm.dart's AARRGGBB form."""
-    if value.startswith("#") and len(value) == 7:
-        return f"#FF{value[1:]}"
-    return value
-
-
-def _theme(
-    *,
-    background: str,
-    foreground: str,
-    cursor: str,
-    selection: str,
-    black: str,
-    red: str,
-    green: str,
-    yellow: str,
-    blue: str,
-    magenta: str,
-    cyan: str,
-    white: str,
-) -> TerminalTheme:
-    return TerminalTheme(
-        cursor=_color(cursor),
-        selection=_color(selection),
-        foreground=_color(foreground),
-        background=_color(background),
-        black=_color(black),
-        red=_color(red),
-        green=_color(green),
-        yellow=_color(yellow),
-        blue=_color(blue),
-        magenta=_color(magenta),
-        cyan=_color(cyan),
-        white=_color(white),
-        bright_black=_color(black),
-        bright_red=_color(red),
-        bright_green=_color(green),
-        bright_yellow=_color(yellow),
-        bright_blue=_color(blue),
-        bright_magenta=_color(magenta),
-        bright_cyan=_color(cyan),
-        bright_white=_color(white),
-        search_hit_background="#FFFFFF2B",
-        search_hit_background_current="#FF31FF26",
-        search_hit_foreground="#FF000000",
-    )
-
-
-TERMINAL_THEMES: dict[str, TerminalTheme] = {
-    "Dracula": _theme(
-        background="#1E1F29",
-        foreground="#F8F8F2",
-        cursor="#FF79C6",
-        selection="#44475A",
-        black="#21222C",
-        red="#FF5555",
-        green="#50FA7B",
-        yellow="#F1FA8C",
-        blue="#BD93F9",
-        magenta="#FF79C6",
-        cyan="#8BE9FD",
-        white="#F8F8F2",
-    ),
-    "JetBrains Dark": _theme(
-        background="#1E1E2E",
-        foreground="#CDD6F4",
-        cursor="#F5E0DC",
-        selection="#585B70",
-        black="#45475A",
-        red="#F38BA8",
-        green="#A6E3A1",
-        yellow="#F9E2AF",
-        blue="#89B4FA",
-        magenta="#F5C2E7",
-        cyan="#94E2D5",
-        white="#BAC2DE",
-    ),
-    "Matrix Green": _theme(
-        background="#0D1117",
-        foreground="#00FF66",
-        cursor="#00FF66",
-        selection="#163320",
-        black="#0D1117",
-        red="#FF5555",
-        green="#00FF66",
-        yellow="#FFFF00",
-        blue="#0088FF",
-        magenta="#FF00FF",
-        cyan="#00FFFF",
-        white="#FFFFFF",
-    ),
-    "Colab Light": _theme(
-        background="#FFFFFF",
-        foreground="#1F2430",
-        cursor="#F97316",
-        selection="#D6E4F0",
-        black="#1F2430",
-        red="#D93025",
-        green="#188038",
-        yellow="#B26A00",
-        blue="#1A73E8",
-        magenta="#C2185B",
-        cyan="#00838F",
-        white="#E8EAED",
-    ),
+# flet-terminal 0.4.2 predates Flet 1.2's ClientPolicy.WRITABLE metadata. Its
+# Dart side still reports the sticky CTRL/ALT state back on these fields, so
+# widen the class-level writable set for this pinned version (no package fork).
+Terminal._client_writable = Terminal._client_writable | {
+    "ctrl_active",
+    "alt_active",
 }
-
-_EXTRA_KEYS: tuple[tuple[str, TerminalKey | str], ...] = (
-    ("ESC", TerminalKey.ESCAPE),
-    ("TAB", TerminalKey.TAB),
-    ("↑", TerminalKey.ARROW_UP),
-    ("↓", TerminalKey.ARROW_DOWN),
-    ("←", TerminalKey.ARROW_LEFT),
-    ("→", TerminalKey.ARROW_RIGHT),
-    ("-", "-"),
-    ("/", "/"),
-    ("|", "|"),
-    ("~", "~"),
-    ("^", "^"),
-)
 
 # Scrollback ring buffer kept per tab in Python so content can be replayed
 # when the Dart xterm widget is recreated (tab switch, remount). Roughly
@@ -247,15 +127,12 @@ class TerminalEntry:
         self.id = tid
         # Built during render by _TerminalHost — see that component's
         # docstring for why it must NOT be constructed in an async task.
-        self.mt: Terminal | None = None
+        self.mt: MobileTerminal | None = None
         self.client = None
         self.ready = False
-        self.mounted = False
-        self.focused_once = False
-        self._pending: deque[str] = deque()
-        self._pending_lock = threading.Lock()
-        # Ring buffer of every stdout chunk (bytes) — replayed into the
-        # Terminal once it mounts so early output is never lost.
+        self.wired = False
+        # Ring buffer of every stdout chunk (bytes) — replayed when the
+        # terminal widget remounts so content survives tab switches.
         self.scrollback: deque[bytes] = deque(maxlen=_SCROLLBACK_CHUNKS)
 
 
@@ -273,10 +150,9 @@ class TerminalPanelState:
         # Active terminal settings (drive the FAB menu; session/session_sync
         # bumps terminal_settings_rev after a change so checkmarks refresh).
         self.theme = "JetBrains Dark"
+        self.blink = True
+        self.search = False
         self.zoom = 11.0
-        # Sticky on-screen modifiers (flet-terminal 0.5.x client-writable fields).
-        self.ctrl = False
-        self.alt = False
 
 
 def _make_entry_handlers(
@@ -292,7 +168,7 @@ def _make_entry_handlers(
 
     def _safe_run_task(task_fn, *args):
         try:
-            if getattr(page, "session", None) or getattr(page, "_session", None):
+            if getattr(page, "_session", getattr(page, "session", None)):
                 page.run_task(task_fn, *args)
         except RuntimeError:
             logger_.exception("run_task failed")
@@ -401,16 +277,12 @@ def _make_entry_handlers(
 
     def _on_stdout(text: str):
         # Mirror into the ring buffer first — this is what survives widget
-        # remounts and tab switches.
+        # remounts and tab switches. send_bytes queues transparently when the
+        # Dart channel is not ready yet (e.g. right after a remount).
         data = text.encode("utf-8", errors="ignore")
-        with entry._pending_lock:
-            entry.scrollback.append(data)
-            if not entry.mounted:
-                entry._pending.append(text)
-                return
-        mt = entry.mt
-        if mt is not None:
-            _safe_run_task(mt.write, text)
+        entry.scrollback.append(data)
+        if entry.mt is not None:
+            entry.mt.send_bytes(data)
 
     def _on_status(msg: str, ok: bool):
         if ps.active_id == entry.id:
@@ -418,29 +290,26 @@ def _make_entry_handlers(
             ps.status_ok = ok
             ps.connecting = not ok
 
-    async def _flush_pending():
-        """Drain output buffered before the Terminal widget mounted."""
-        while True:
-            # Both the emptiness check and the mounted flag live under the
-            # same lock: a producer either appends while mounted is False (and
-            # this loop sees it) or sees mounted True and schedules directly.
-            with entry._pending_lock:
-                if not entry._pending:
-                    entry.mounted = True
-                    break
-                chunk = entry._pending.popleft()
-            mt = entry.mt
-            if mt is None:
-                with entry._pending_lock:
-                    entry._pending.appendleft(chunk)
-                break
-            try:
-                await mt.write(chunk)
-            except Exception:
-                logger_.debug("Terminal write failed", exc_info=True)
-                with entry._pending_lock:
-                    entry._pending.appendleft(chunk)
-                break
+    def replay_scrollback():
+        """Re-send the buffered scrollback after a widget (re)mount.
+
+        The Dart xterm buffer is empty after a fresh mount, so nothing the
+        shell printed before the remount would be visible. Chunks that were
+        sitting in the widget's own transport queue during the dead window
+        were already mirrored into `entry.scrollback`, so clear them first
+        and replay from the ring buffer — no duplicates, order preserved.
+        """
+        mt = entry.mt
+        if mt is None:
+            return
+        mt.clear_pending()
+        for chunk in list(entry.scrollback):
+            mt.send_bytes(chunk)
+
+    def _on_mount(e=None):
+        # Fired by the Dart side whenever the xterm view is (re)created —
+        # including after tab switches that dispose the hidden widget.
+        replay_scrollback()
 
     def _on_bytes(payload: bytes | str):
         if entry.client:
@@ -451,35 +320,25 @@ def _make_entry_handlers(
             )
             _safe_run_task(entry.client.send_input, data)
 
-    def _on_output(ev):
-        payload = getattr(ev, "data", "")
-        if isinstance(payload, str) and payload:
-            _on_bytes(payload)
-
     def _on_resize(ev):
-        if entry.client:
+        if entry.client and ev.data:
             try:
+                info = json.loads(ev.data)
                 _safe_run_task(
                     entry.client.set_size,
-                    int(getattr(ev, "height", 0) or 0),
-                    int(getattr(ev, "width", 0) or 0),
+                    info.get("rows", 24),
+                    info.get("cols", 80),
                 )
             except Exception:
                 logger_.exception("Error handling terminal resize")
-
-    def _on_modifier_reset(ev=None):
-        ps.ctrl = False
-        ps.alt = False
 
     return {
         "connect": _connect,
         "on_stdout": _on_stdout,
         "on_status": _on_status,
+        "on_mount": _on_mount,
         "on_bytes": _on_bytes,
-        "on_output": _on_output,
         "on_resize": _on_resize,
-        "on_modifier_reset": _on_modifier_reset,
-        "flush_pending": _flush_pending,
     }
 
 
@@ -488,130 +347,65 @@ def _TerminalHost(
     entry: TerminalEntry,
     ps: TerminalPanelState,
     handlers: dict,
+    on_shortcut: Callable[[str], None] | None = None,
     focus_when_wired: bool = False,
 ) -> ft.Control:
-    """Owns the Terminal widget and its extra-keys bar for one tab.
+    """Owns the MobileTerminal widget for one tab.
 
-    Flet-terminal 0.5 is a 1:1 xterm.dart wrapper: the app composes the
-    on-screen extra keys, themes and zoom itself. The Terminal is built during
-    render (the upstream example pattern) so state changes update the same
-    widget without clearing its buffer.
+    The terminal widget is constructed DURING RENDER — the pattern proven
+    responsive by the flet_terminal example app. Building the control inside
+    a component render wires up its parent/page chain and did_mount()
+    lifecycle correctly, so imperative changes (output writes, zoom, theme,
+    blink) are pushed to the client immediately.
+
+    The WebSocket is NOT created here (it lives on the entry, managed by the
+    panel) — that is precisely why switching tabs no longer drops the shell.
     """
     page = ft.context.page
-    term = Terminal(
-        max_lines=10000,
-        theme=TERMINAL_THEMES.get(ps.theme, TERMINAL_THEMES["JetBrains Dark"]),
-        text_style=TerminalStyle(
+
+    # ── Build the widget once, during render ────────────────────────────────
+    if entry.mt is None:
+        mt = MobileTerminal(
+            show_search=False,
+            show_settings=False,
+            scrollback=10000,
             font_family="JetBrains Mono",
-            font_size=float(ps.zoom),
-        ),
-        cursor_type=TerminalCursorType.BLOCK,
-        delete_detection=True,
-        ctrl_active=bool(getattr(ps, "ctrl", False)),
-        alt_active=bool(getattr(ps, "alt", False)),
-        autofocus=False,
-        expand=True,
-        on_output=handlers.get("on_output"),
-        on_resize=handlers.get("on_resize"),
-        on_modifier_reset=handlers.get("on_modifier_reset"),
-    )
-    entry.mt = term
-
-    def _on_mounted():
-        page.run_task(handlers["flush_pending"])
-
-    ft.use_effect(_on_mounted, [])
-
-    def _focus_active():
-        if not focus_when_wired or ps.active_id != entry.id:
-            return
-        if entry.focused_once:
-            return
-        try:
-            if page.platform.is_mobile():
-                return
-        except Exception:
-            return
-        entry.focused_once = True
-        try:
-            page.run_task(term.focus)
-        except RuntimeError:
-            logger.debug("Initial terminal focus deferred")
-
-    ft.use_effect(_focus_active, [ps.active_id, focus_when_wired])
-
-    def _send_key(key: TerminalKey) -> None:
-        try:
-            page.run_task(term.key_input, key)
-        except RuntimeError:
-            logger.debug("Terminal key deferred", exc_info=True)
-
-    def _send_text(text: str) -> None:
-        try:
-            page.run_task(term.text_input, text)
-        except RuntimeError:
-            logger.debug("Terminal text deferred", exc_info=True)
-
-    def _toggle_mod(name: str) -> None:
-        setattr(ps, name, not bool(getattr(ps, name, False)))
-
-    def _mod_style(active: bool) -> ft.ButtonStyle:
-        return ft.ButtonStyle(
-            padding=ft.Padding(6, 0, 6, 0),
-            bgcolor=ft.Colors.PRIMARY if active else ft.Colors.TRANSPARENT,
-            color=ft.Colors.WHITE if active else ft.Colors.ON_SURFACE_VARIANT,
-            visual_density=ft.VisualDensity.COMPACT,
-            side=ft.BorderSide(width=0),
+            font_size=ps.zoom,
+            theme=BUILTIN_THEMES.get(_active_theme_name(page)),
+            auto_focus=False,
+            expand=True,
         )
+        # New terminals inherit the panel's current settings.
+        if not ps.blink:
+            mt.toggle_cursor_blink()
+        entry.mt = mt
+    mt = entry.mt
 
-    key_style = ft.ButtonStyle(
-        padding=ft.Padding(6, 0, 6, 0),
-        bgcolor=ft.Colors.TRANSPARENT,
-        color=ft.Colors.ON_SURFACE_VARIANT,
-        visual_density=ft.VisualDensity.COMPACT,
-        side=ft.BorderSide(width=0),
-    )
-    keys: list[ft.Control] = [
-        ft.TextButton(
-            "CTRL",
-            style=_mod_style(bool(getattr(ps, "ctrl", False))),
-            on_click=lambda e: _toggle_mod("ctrl"),
-        ),
-        ft.TextButton(
-            "ALT",
-            style=_mod_style(bool(getattr(ps, "alt", False))),
-            on_click=lambda e: _toggle_mod("alt"),
-        ),
-    ]
-    for label, key in _EXTRA_KEYS:
-        if isinstance(key, TerminalKey):
-            keys.append(
-                ft.TextButton(
-                    label,
-                    style=key_style,
-                    on_click=lambda e, k=key: _send_key(k),
-                )
-            )
-        else:
-            keys.append(
-                ft.TextButton(
-                    label,
-                    style=key_style,
-                    on_click=lambda e, t=key: _send_text(t),
-                )
-            )
-    extra_bar = ft.Container(
-        content=ft.Row(
-            controls=keys,
-            spacing=tokens.SPACE_XXS,
-            scroll=ft.ScrollMode.AUTO,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        ),
-        padding=ft.Padding(tokens.SPACE_XS, 1, tokens.SPACE_XS, 1),
-        bgcolor=ft.Colors.with_opacity(0.04, ft.Colors.ON_SURFACE),
-    )
+    # Wire handlers exactly once, before the first patch freezes the tree.
+    if not entry.wired:
+        mt.set_on_bytes(handlers["on_bytes"])
+        mt.on_data = lambda e: handlers["on_bytes"](
+            e.data if isinstance(e.data, str) else str(e.data)
+        )
+        mt.on_resize = handlers["on_resize"]
+        # Public remount hook (Dart `initState` → "mount" event, 0.3.9+).
+        mt.on_mount = handlers["on_mount"]
+        # Dart-intercepted host shortcuts (flet-terminal ≥0.3.8). The combos
+        # are consumed before the PTY, so they arrive only as events.
+        if on_shortcut is not None:
+            mt.on_shortcut = lambda e: on_shortcut(e.shortcut)
+        entry.wired = True
+        # New terminals grab the keyboard immediately on desktop so
+        # Dart-intercepted shortcuts work without an extra click. Hidden
+        # siblings are built too, hence the active-id gate.
+        if focus_when_wired and ps.active_id == entry.id:
+            try:
+                if not page.platform.is_mobile():
+                    mt.focus()
+            except RuntimeError:
+                logger.debug("Initial terminal focus deferred")
 
-    return ft.Column(controls=[extra_bar, term], spacing=0, expand=True)
+    return mt
 
 
 @ft.component
@@ -650,8 +444,8 @@ def TerminalPanel(
 
         Handlers are built synchronously here so the first render of
         _TerminalHost can wire them immediately; the socket connects from a
-        task right after. The Terminal widget itself is built during render
-        by _TerminalHost.
+        task right after. The MobileTerminal widget itself is built during
+        render by _TerminalHost.
         """
         new_id = ps.next_id
         ps.next_id = new_id + 1
@@ -741,7 +535,7 @@ def TerminalPanel(
                 snack(f"Reconnect failed: {ex}", is_error=True)
 
     def _cycle_theme():
-        names = list(TERMINAL_THEMES.keys())
+        names = list(BUILTIN_THEMES.keys())
         try:
             idx = names.index(ps.theme)
         except ValueError:
@@ -751,6 +545,8 @@ def TerminalPanel(
     def _refocus_terminal():
         """Return keyboard focus to the active terminal after a toolbar click.
 
+        IconButtons steal focus when tapped, which silences every
+        Dart-intercepted shortcut until the canvas is clicked again.
         Desktop only — on mobile requestFocus pops the soft keyboard.
         """
         try:
@@ -761,28 +557,100 @@ def TerminalPanel(
         entry = _active_entry()
         if entry and entry.mt:
             try:
-                page.run_task(entry.mt.focus)
+                entry.mt.focus()
             except RuntimeError:
                 logger.debug("Terminal focus deferred (page not ready)")
+
+    def _switch_terminal_delta(delta: int):
+        if not ps.terminals:
+            return
+        ids = [t.id for t in ps.terminals]
+        try:
+            pos = ids.index(ps.active_id)
+        except ValueError:
+            pos = 0
+        ps.active_id = ids[(pos + delta) % len(ids)]
+
+    def _handle_shortcut(name: str):
+        """Dispatch Dart-intercepted terminal combos (flet-terminal ≥0.3.8)."""
+        if name == "help":
+            open_shortcuts_help(page, "terminal")
+        elif name == "new_terminal":
+            _create_terminal()
+        elif name == "close_terminal":
+            _close_terminal(ps.active_id)
+        elif name.startswith("switch_terminal_"):
+            try:
+                target = int(name.rsplit("_", 1)[1])
+            except ValueError:
+                return
+            if any(t.id == target for t in ps.terminals):
+                ps.active_id = target
+        elif name == "prev_terminal":
+            _switch_terminal_delta(-1)
+        elif name == "next_terminal":
+            _switch_terminal_delta(1)
+        elif name == "toggle_search":
+            _toggle_search()
+        elif name == "clear":
+            _clear_terminal()
+        elif name == "copy":
+            page.run_task(_copy_selection)
+        elif name == "paste":
+            entry = _active_entry()
+            if entry and entry.mt:
+                entry.mt.paste()
+        elif name == "zoom_in":
+            _zoom_in()
+        elif name == "zoom_out":
+            _zoom_out()
+        elif name == "zoom_reset":
+            _zoom_reset()
 
     # ── Actions exposed to the SessionScreen FAB overflow menu ───────────────
     def _changed_settings():
         app_state.terminal_settings_rev += 1
 
+    def _for_each_mt(fn):
+        for t in ps.terminals:
+            if t.mt is not None:
+                fn(t.mt)
+
     def _set_theme(name: str):
         ps.theme = name
+        _for_each_mt(lambda mt: mt.set_theme(name))
         _changed_settings()
 
     def _zoom_in():
-        ps.zoom = min(40.0, float(ps.zoom) + 1.0)
+        _for_each_mt(lambda mt: mt.zoom_in())
+        entry = _active_entry()
+        if entry and entry.mt:
+            ps.zoom = entry.mt.font_size
         _changed_settings()
 
     def _zoom_out():
-        ps.zoom = max(6.0, float(ps.zoom) - 1.0)
+        _for_each_mt(lambda mt: mt.zoom_out())
+        entry = _active_entry()
+        if entry and entry.mt:
+            ps.zoom = entry.mt.font_size
         _changed_settings()
 
     def _zoom_reset():
-        ps.zoom = 11.0
+        _for_each_mt(lambda mt: mt.reset_zoom())
+        entry = _active_entry()
+        if entry and entry.mt:
+            ps.zoom = entry.mt.font_size
+        _changed_settings()
+
+    def _toggle_blink():
+        _for_each_mt(lambda mt: mt.toggle_cursor_blink())
+        ps.blink = not ps.blink
+        _changed_settings()
+
+    def _toggle_search():
+        ps.search = not ps.search
+        want = ps.search
+        _for_each_mt(lambda mt: mt.toggle_search() if mt.show_search != want else None)
         _changed_settings()
 
     def _clear_terminal():
@@ -795,11 +663,7 @@ def TerminalPanel(
         entry = _active_entry()
         if not entry or not entry.mt:
             return
-        try:
-            text = await entry.mt.get_selection_text()
-        except Exception as ex:
-            logger.debug("Terminal selection read failed: %s", ex)
-            text = None
+        text = await entry.mt.get_selection_async()
         if not text:
             if snack:
                 snack("Nothing selected — long-press or drag to select text.")
@@ -808,28 +672,12 @@ def TerminalPanel(
             # One shared Clipboard service: constructing ft.Clipboard() per
             # copy auto-registers another instance on the page under Flet 1.0.
             await _clipboard().set(text)
-            try:
-                await entry.mt.clear_selection()
-            except Exception:
-                logger.debug("Terminal selection clear failed", exc_info=True)
+            entry.mt.clear_selection()
             if snack:
                 snack("📋 Copied to clipboard")
         except Exception as ex:
             if snack:
                 snack(f"Copy failed: {ex}", is_error=True)
-
-    async def _paste_clipboard():
-        entry = _active_entry()
-        if not entry or not entry.mt:
-            return
-        try:
-            text = await _clipboard().get()
-        except Exception as ex:
-            if snack:
-                snack(f"Paste failed: {ex}", is_error=True)
-            return
-        if text:
-            await entry.mt.paste(text)
 
     def _clipboard() -> ft.Clipboard:
         """The single shared Clipboard instance (one construction site)."""
@@ -911,16 +759,26 @@ def TerminalPanel(
                 "clear_terminal": _clear_terminal,
                 "copy": lambda: page.run_task(_copy_selection),
                 "copy_all": _show_full_output_dialog,
-                "paste": lambda: page.run_task(_paste_clipboard),
+                "paste": lambda: (
+                    _active_entry().mt.paste()
+                    if _active_entry() and _active_entry().mt
+                    else None
+                ),
                 # Settings (consumed by the FAB menu, with live checkmarks)
                 "theme": _set_theme,
                 "zoom_in": _zoom_in,
                 "zoom_out": _zoom_out,
                 "zoom_reset": _zoom_reset,
+                "toggle_blink": _toggle_blink,
+                "toggle_search": _toggle_search,
                 # Always offered: the FAB menu hides nothing, and an entry
                 # that only opens a "turn it on" notice is worse than none.
                 "explain": lambda: page.run_task(_explain_terminal),
-                "font_size": lambda: ps.zoom,
+                "font_size": lambda: (
+                    _active_entry().mt.font_size
+                    if _active_entry() and _active_entry().mt
+                    else ps.zoom
+                ),
             }
         )
 
@@ -1367,9 +1225,11 @@ def TerminalPanel(
     # the requested mode changes or the OS flips brightness in SYSTEM mode.
     def _apply_app_theme():
         name = _active_theme_name(page)
-        if ps.theme != name:
-            ps.theme = name
-            _changed_settings()
+        for t in ps.terminals:
+            if t.mt is not None:
+                t.mt.set_theme(name)
+        ps.theme = name
+        _changed_settings()
 
     ft.use_effect(_apply_app_theme, [app_state.theme_mode, app_state.theme_revision])
 
@@ -1515,14 +1375,15 @@ def TerminalPanel(
         bgcolor=ft.Colors.with_opacity(0.04, ft.Colors.ON_SURFACE),
     )
 
-    # Each terminal gets a keyed _TerminalHost so the Terminal instance
-    # re-renders from the shared panel state and keeps one tab's widgets.
+    # Each terminal gets a keyed _TerminalHost so the MobileTerminal instance
+    # is stable across panel re-renders and mounts exactly once.
     stack_children = [
         ft.Container(
             content=_TerminalHost(
                 entry=t,
                 ps=ps,
                 handlers=t._handlers or {},
+                on_shortcut=_handle_shortcut,
                 focus_when_wired=True,
                 key=ft.ValueKey(f"host_{t.id}"),
             ),
@@ -1536,9 +1397,9 @@ def TerminalPanel(
     return ft.Column(
         controls=[
             status_bar,
-            # Sticky banner directly under the status bar (the proot-distro
-            # pattern): fresh control each render, never mutated while
-            # mounted — mobile-only, 0x0 for premium/desktop.
+            # Native ad slot directly under the status bar: fresh control
+            # each render, never mutated while mounted — mobile-only, 0x0
+            # for premium/desktop. Terminal keeps the Small template.
             pooled_native_ad("terminal-1", size="small", page=page),
             switcher_box,
             ft.Stack(controls=stack_children, expand=True),

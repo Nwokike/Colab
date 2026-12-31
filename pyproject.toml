@@ -14,7 +14,7 @@ dependencies = [
     "httpx>=0.29.0",
     "flet-cli==1.2.3; sys_platform == 'win32'",
     "flet-desktop==1.2.3; sys_platform == 'win32'",
-    "flet-terminal==0.5.2",
+    "flet-terminal==0.4.2",
     "google-colab-cli==0.8.1",
     # The CLI stores OAuth tokens in the OS keyring. Our auth flow uses the
     # same keyring entry, so keyring is declared directly.

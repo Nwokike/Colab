@@ -82,15 +82,16 @@ def test_workflow_defaults_in_sync():
 
 
 # Flet framework pins (F4): the UI framework + terminal extension move in
-# lockstep; flet-terminal 0.5.x requires Flet >=1.2.0. Fails loudly on the
-# next bump instead of silently drifting.
+# lockstep; flet-terminal 0.4.2 is the pinned release and the panel shims its
+# sticky modifier fields for Flet 1.2's ClientPolicy.WRITABLE check. Fails
+# loudly on the next bump instead of silently drifting.
 FLET_PINS = {
     "flet": "1.2.3",
     "flet-ads": "1.2.3",
     "flet-cli": "1.2.3",
     "flet-desktop": "1.2.3",
     "flet-notifications": "1.2.3",
-    "flet-terminal": "0.5.2",
+    "flet-terminal": "0.4.2",
 }
 
 

@@ -286,7 +286,7 @@ requires-dist = [
     { name = "flet-cli", marker = "sys_platform == 'win32'", specifier = "==1.2.3" },
     { name = "flet-desktop", marker = "sys_platform == 'win32'", specifier = "==1.2.3" },
     { name = "flet-notifications", specifier = "==1.2.3" },
-    { name = "flet-terminal", specifier = "==0.5.2" },
+    { name = "flet-terminal", specifier = "==0.4.2" },
     { name = "google-colab-cli", specifier = "==0.8.1" },
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "jupyter-kernel-client", specifier = "<1.0" },
@@ -512,14 +512,14 @@ wheels = [
 
 [[package]]
 name = "flet-terminal"
-version = "0.5.2"
+version = "0.4.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "flet" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/50/b7/f350a2df508b02887ac0ac2cbe3efe61b8a7cf6b7385fee4c9893399e8ea/flet_terminal-0.5.2.tar.gz", hash = "sha256:add29f6d5135f4b51509693249ef7655b203e245a81bc338ef142d2613dca6d6", size = 27450, upload-time = "2026-12-31T17:48:46.469Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e7/21/3d850dc93b47b2c234423688eeab8ba52605bfc90da76f09d4a8c92ea15b/flet_terminal-0.4.2.tar.gz", hash = "sha256:a21aafa7d48bd1410106d1c99dc22d3a8a64b05eb92dbca0f1704de35e5d8de3", size = 40511, upload-time = "2026-10-17T10:40:33.281Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/63/8f/3568ca622851f6edc1437f5dfa4dcf3eb0c732a1fdf0c7dd0e4f45a30cf2/flet_terminal-0.5.2-py3-none-any.whl", hash = "sha256:f0a603d4578f0e01897e8aeac3dd64db1255162e801076158490a11c7ce41a4d", size = 21274, upload-time = "2026-12-31T17:48:45.235Z" },
+    { url = "https://files.pythonhosted.org/packages/f2/93/0aa598ca9246f25b3f0c3d6e5a2a4960d8bb77151c1fdde89b900da4929b/flet_terminal-0.4.2-py3-none-any.whl", hash = "sha256:14b51adda2b9c72b2612fbdc84c52d2dff5f2429794b9dc3a4e147835c3fd9e9", size = 31589, upload-time = "2026-10-17T10:40:32.06Z" },
 ]
 
 [[package]]

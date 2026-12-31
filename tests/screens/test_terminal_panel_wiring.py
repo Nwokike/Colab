@@ -1,103 +1,73 @@
-"""Terminal panel wiring (flet-terminal 0.5.2) — behavioral tests.
+"""Terminal panel wiring (flet-terminal 0.4.2) — behavioral tests.
 
-Drives the real handler builders against the 0.5.x Terminal API: output is
-buffered until mount then written via ``Terminal.write``, resize maps the
-ResizeEvent width/height to the client's columns/rows, and sticky modifier
-reset clears the shared panel state.
+Drives the real handler builders with a mock MobileTerminal: asserts the
+public MobileTerminal API is used (on_mount setter, clear_pending(), shared
+Clipboard) without touching private _terminal internals. No network, no page.
 """
 
-import asyncio
 import sys
 from types import SimpleNamespace as NS
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 sys.path.insert(0, "src")
 
 
-def _entry():
-    import screens.session.terminal_panel as panel
-
-    entry = panel.TerminalEntry(1)
-    entry.__dict__["_handlers"] = None
-    return entry
+def _make_mt():
+    mt = MagicMock()
+    mt.send_bytes = MagicMock()
+    mt.clear_pending = MagicMock()
+    return mt
 
 
 def _handlers(entry):
     import screens.session.terminal_panel as panel
 
-    ps = NS(active_id=entry.id, zoom=11.0, ctrl=False, alt=False)
+    ps = NS(active_id=entry.id, zoom=11.0, blink=True)
     page = MagicMock()
     page._session = None
     page.session = None
     colab_service = MagicMock()
-    return panel._make_entry_handlers(
-        entry, ps, page, colab_service, "s1", snack=None
-    ), page, ps
+    return panel._make_entry_handlers(entry, ps, page, colab_service, "s1", snack=None)
 
 
-def test_failed_write_requeues_chunk_and_stays_unmounted():
-    entry = _entry()
-    handlers, _, _ = _handlers(entry)
-    entry.mt = MagicMock()
-    entry.mt.write = AsyncMock(side_effect=RuntimeError("not mounted"))
+def test_replay_clears_pending_then_replays_scrollback():
+    import screens.session.terminal_panel as panel  # noqa: F401 (warms module)
 
-    handlers["on_stdout"]("hello")
-    asyncio.run(handlers["flush_pending"]())
-    assert list(entry._pending) == ["hello"]
-    assert entry.mounted is False
-
-    # A later output is queued behind it in order.
-    handlers["on_stdout"]("world")
-    assert list(entry._pending) == ["hello", "world"]
+    mt = _make_mt()
+    entry = NS(id=1, mt=mt, client=None, scrollback=[b"a", b"b"], ready=False)
+    handlers = _handlers(entry)
+    # replay_scrollback is invoked via the on_mount handler.
+    handlers["on_mount"]()
+    mt.clear_pending.assert_called_once_with()
+    assert [c.args[0] for c in mt.send_bytes.call_args_list] == [b"a", b"b"]
 
 
-def test_output_buffers_until_mount_then_writes():
-    entry = _entry()
-    handlers, page, _ = _handlers(entry)
-    entry.mt = MagicMock()
-    entry.mt.write = AsyncMock()
+def test_mount_wiring_assigns_public_on_mount():
+    mt = _make_mt()
+    # Simulate the _TerminalHost wiring block via the real module path:
+    # assign through the public setter, never _terminal.
+    mt_assigned = {}
+    type(mt).on_mount = property(
+        lambda self: mt_assigned.get("v"),
+        lambda self, v: mt_assigned.__setitem__("v", v),
+    )
 
-    handlers["on_stdout"]("hello")
-    assert list(entry.scrollback) == [b"hello"]
-    assert entry.mt.write.await_count == 0
+    def _handler(e=None):
+        pass
 
-    asyncio.run(handlers["flush_pending"]())
-    entry.mt.write.assert_awaited_once_with("hello")
-    assert entry.mounted is True
+    mt.on_mount = _handler
+    assert mt_assigned["v"] is _handler
+    # And the module source no longer reaches through _terminal.
+    import pathlib
 
-    # After mount, output goes straight to Terminal.write via page.run_task.
-    page.session = object()
-    handlers["on_stdout"]("more")
-    page.run_task.assert_called_with(entry.mt.write, "more")
-
-
-def test_resize_event_maps_to_client_rows_cols():
-    entry = _entry()
-    handlers, page, _ = _handlers(entry)
-    entry.client = MagicMock()
-    page.session = object()
-    handlers["on_resize"](NS(width=80, height=24))
-    page.run_task.assert_called_with(entry.client.set_size, 24, 80)
-
-
-def test_on_output_and_modifier_reset():
-    entry = _entry()
-    handlers, page, ps = _handlers(entry)
-    entry.client = MagicMock()
-    page.session = object()
-    handlers["on_output"](NS(data="ls\n"))
-    page.run_task.assert_called_with(entry.client.send_input, b"ls\n")
-
-    ps.ctrl = True
-    ps.alt = True
-    handlers["on_modifier_reset"](None)
-    assert ps.ctrl is False
-    assert ps.alt is False
+    src = pathlib.Path("src/screens/session/terminal_panel.py").read_text(
+        encoding="utf-8"
+    )
+    assert "mt._terminal" not in src
 
 
 def test_clipboard_instance_is_shared():
     import pathlib
-    import re
 
     src = pathlib.Path("src/screens/session/terminal_panel.py").read_text(
         encoding="utf-8"
@@ -105,25 +75,34 @@ def test_clipboard_instance_is_shared():
     assert "ft.Clipboard().set(" not in src
     # Exactly one Clipboard() construction site (the shared holder) —
     # count assignments, not comment mentions.
+    import re
+
     constructions = re.findall(r"=\s*ft\.Clipboard\(\)", src)
     assert len(constructions) == 1, constructions
 
 
-def test_uses_flet_terminal_052_api():
+def test_construction_kwargs_preserved():
     import pathlib
 
     src = pathlib.Path("src/screens/session/terminal_panel.py").read_text(
         encoding="utf-8"
     )
-    assert "MobileTerminal" not in src
-    assert "BUILTIN_THEMES" not in src
-    assert "Terminal(" in src
-    for kw in ("text_style=TerminalStyle", "on_output=", "on_resize="):
-        assert kw in src, f"missing Terminal kwarg: {kw}"
+    for kw in (
+        "show_search=False",
+        "show_settings=False",
+        "scrollback=10000",
+        'font_family="JetBrains Mono"',
+        "auto_focus=False",
+        "expand=True",
+    ):
+        assert kw in src, f"missing MobileTerminal kwarg: {kw}"
 
 
 def test_flet_terminal_modifier_fields_are_client_writable():
-    """0.5.2 annotates the sticky modifier fields itself (no app shim)."""
-    from flet_terminal import Terminal
+    """0.4.2 predates Flet 1.2 ClientPolicy metadata; the panel widens it."""
+    import flet_terminal
 
-    assert {"ctrl_active", "alt_active"} <= set(Terminal._client_writable)
+    import screens.session.terminal_panel as panel
+
+    assert panel.Terminal is flet_terminal.Terminal
+    assert {"ctrl_active", "alt_active"} <= set(panel.Terminal._client_writable)

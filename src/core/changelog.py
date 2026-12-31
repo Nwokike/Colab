@@ -4,9 +4,7 @@ current APP_VERSION in sync when bumping (guarded by tests)."""
 
 CHANGELOG: dict[str, str] = {
     "2.4.0": (
-        "- Flet 1.2.3, flet-terminal 0.5.2 and Google Colab CLI 0.8.1\n"
-        "- Terminal rebuilt on flet-terminal's 1:1 xterm.dart wrapper with\n"
-        "  app-composed extra keys, themes and zoom\n"
+        "- Flet 1.2.3 and Google Colab CLI 0.8.1\n"
         "- Native ads replace banners: themed Medium cards, Small in the\n"
         "  terminal and alternating slots, no glass wrappers; premium and\n"
         "  desktop stay ad-free\n"

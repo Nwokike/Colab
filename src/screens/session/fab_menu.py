@@ -56,6 +56,8 @@ def build_session_fab(
     on_term_zoom_in=None,
     on_term_zoom_out=None,
     on_term_zoom_reset=None,
+    on_term_toggle_blink=None,
+    on_term_toggle_search=None,
     # AI (only shown when the relevant handler is passed)
     on_ai_explain=None,
     on_ai_explain_cell=None,
@@ -112,6 +114,20 @@ def build_session_fab(
                     f"Reset Zoom ({int(ts.get('zoom', 11))}px)",
                     ft.Icons.FIT_SCREEN_ROUNDED,
                     on_term_zoom_reset,
+                ),
+                ft.PopupMenuItem(),
+                _header("Toggle Options"),
+                _item(
+                    "Cursor Blink",
+                    ft.Icons.VISIBILITY_ROUNDED,
+                    on_term_toggle_blink,
+                    ts.get("blink", True),
+                ),
+                _item(
+                    "Search Bar",
+                    ft.Icons.SEARCH_ROUNDED,
+                    on_term_toggle_search,
+                    ts.get("search", False),
                 ),
             ]
         )
