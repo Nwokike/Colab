@@ -57,6 +57,11 @@ class ColabService:
 
         return await authenticate_oauth2_impl(self, code)
 
+    async def authenticate_webauth(self, page) -> dict:
+        from services.colab.auth import authenticate_webauth_impl
+
+        return await authenticate_webauth_impl(self, page)
+
     async def check_auth(self) -> dict:
         from services.colab.auth import check_auth_impl
 

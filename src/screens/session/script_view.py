@@ -21,7 +21,7 @@ import logging
 
 import flet as ft
 
-from components.banner_ad import pooled_banner_ad
+from components.native_ad import pooled_native_ad
 from components.notebook_cell.output import (
     output_has_image,
     output_panel_height,
@@ -253,7 +253,7 @@ def ScriptView(
             # The sticky banner, in the spot that is empty here but holds the
             # code/markdown selector in a notebook tab. Pooled (Sherlock): one
             # build per app run, never rebuilt by a re-render; 0x0 on desktop.
-            pooled_banner_ad("script-1", page),
+            pooled_native_ad("script-1", size="medium", page=page),
             output_panel,
         ],
         spacing=tokens.SPACE_SM,

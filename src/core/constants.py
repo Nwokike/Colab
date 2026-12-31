@@ -2,8 +2,8 @@
 
 APP_NAME = "Colab Shell"
 APP_FULL_NAME = "Colab Shell: Notebook & TTY"
-APP_VERSION = "2.3.0"
-APP_BUILD_NUMBER = 15
+APP_VERSION = "2.4.0"
+APP_BUILD_NUMBER = 16
 UPDATE_CONFIG_URL = (
     "https://raw.githubusercontent.com/Nwokike/Colab/main/version.json"
 )
@@ -39,6 +39,7 @@ STORAGE_KEEP_ALIVE_ON_DISCONNECT = "colab_keep_alive_on_disconnect"
 STORAGE_LOG_FORMAT = "colab_log_format"
 STORAGE_DRIVE_MOUNT_PATH = "colab_drive_mount_path"
 STORAGE_LOGTOSTDERR = "colab_logtostderr"
+STORAGE_USE_PUBLIC_API = "colab_use_public_api"
 # Usage cache (account data, NOT local prefs): survives Clear Local Data by
 # design — data_section.py deliberately omits these keys. TTL enforced in
 # code (usage_cache.CACHE_TTL_SEC). Retired-key policy: removal means stop
@@ -103,10 +104,16 @@ DAILY_PREMIUM_CREDITS = 500
 STORAGE_CREDITS = "colab_credits"
 STORAGE_LAST_RESET = "colab_last_reset"
 
-# The one banner unit every pooled banner uses (Sherlock's layout: the unit
-# id lives in constants, the builder in components/banner_ad.py). Matches
-# AdService.BANNER_ID_ANDROID_PROD.
-AD_BANNER_UNIT_ID = "ca-app-pub-5679949845754640/8726930570"
+# AdMob production units (Android). The builder lives in
+# components/native_ad.py; AdService takes the reward/interstitial IDs.
+AD_NATIVE_UNIT_ID = "ca-app-pub-5679949845754640/1634521578"
+AD_INTERSTITIAL_UNIT_ID = "ca-app-pub-5679949845754640/7258916174"
+AD_REWARDED_UNIT_ID = "ca-app-pub-5679949845754640/9116370167"
+# Created in AdMob but not wired yet; kept for the next rewarded flow.
+AD_REWARDED_INTERSTITIAL_UNIT_ID = "ca-app-pub-5679949845754640/2550961814"
+
+# Ad requests test device ids (hashed, optional). Empty in production.
+AD_TEST_DEVICE_IDS: list[str] = []
 
 # ── Kiri License (license.kiri.ng) ──────────────────────────────────────────
 # The only checkout in this build: direct APK installs, Windows and Linux.
@@ -146,7 +153,7 @@ SINGLE_SHAPE_ACCELERATORS = ["L4", "V5E1", "V6E1"]
 
 # ── Timeout presets ───────────────────────────────────────────────────────────
 # Seconds without NEW OUTPUT before a non-interactive run fails. 0 = no limit
-# (colab_cli 0.8.0 treats None/<=0 as unlimited).
+# (colab_cli treats None/<=0 as unlimited).
 TIMEOUT_OPTIONS = [10, 30, 60, 120, 300, 600, 0]
 DEFAULT_TIMEOUT = 30
 

@@ -155,17 +155,20 @@ def open_command_palette(page: ft.Page, commands: list) -> None:
         _paint(field.value or "")
 
     def _on_key(e):
-        # Flutter reports arrows as "ArrowDown"; accept both spellings.
-        key = (getattr(e, "key", "") or "").lower()
-        if key in ("arrowdown", "downarrow"):
+        # Flutter reports arrows as "ArrowDown" or "Arrow Down"; normalize
+        # both spellings (and ft.KeyboardKey enum values).
+        from core.shortcuts import normalize_key
+
+        key = normalize_key(getattr(e, "key", "") or "")
+        if key == "arrowdown":
             _move(1)
-        elif key in ("arrowup", "uparrow"):
+        elif key == "arrowup":
             _move(-1)
-        elif key in ("enter", "return"):
+        elif key == "enter":
             shown = _filter(field.value or "")
             if shown and 0 <= selected[0] < len(shown):
                 _run(shown[selected[0]])
-        elif key in ("escape", "esc"):
+        elif key == "escape":
             page.pop_dialog()
 
     field = ft.TextField(

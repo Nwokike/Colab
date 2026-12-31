@@ -10,6 +10,7 @@ import posixpath
 import flet as ft
 
 from core import tokens
+from core.downloads import downloads_directory
 from core.notifications import show_notification
 from screens.files.components import fmt_size
 
@@ -155,6 +156,15 @@ async def handle_download_async(
     if not selected_items:
         return
 
+    def _unique_path(directory: str, default_name: str) -> str:
+        name_part, ext_part = os.path.splitext(default_name)
+        counter = 1
+        candidate = default_name
+        while os.path.exists(os.path.join(directory, candidate)):
+            candidate = f"{name_part} ({counter}){ext_part}"
+            counter += 1
+        return os.path.join(directory, candidate)
+
     async def _do_downloads():
         for item in selected_items:
             name = item["name"]
@@ -165,17 +175,8 @@ async def handle_download_async(
             default_name = f"{name}.zip" if is_dir else name
 
             if page.platform.is_mobile():
-                dl_dir = "/storage/emulated/0/Download"
-                if not os.path.exists(dl_dir):
-                    dl_dir = os.path.join(os.path.expanduser("~"), "Downloads")
-                os.makedirs(dl_dir, exist_ok=True)
-                name_part, ext_part = os.path.splitext(default_name)
-                counter = 1
-                unique_name = default_name
-                while os.path.exists(os.path.join(dl_dir, unique_name)):
-                    unique_name = f"{name_part} ({counter}){ext_part}"
-                    counter += 1
-                local_path = os.path.join(dl_dir, unique_name)
+                dl_dir = await downloads_directory(page)
+                local_path = _unique_path(dl_dir, default_name)
             else:
                 try:
                     local_path = await page.file_picker.save_file(
@@ -183,17 +184,8 @@ async def handle_download_async(
                         file_name=default_name,
                     )
                 except ValueError, Exception:
-                    dl_dir = "/storage/emulated/0/Download"
-                    if not os.path.exists(dl_dir):
-                        dl_dir = os.path.join(os.path.expanduser("~"), "Downloads")
-                    os.makedirs(dl_dir, exist_ok=True)
-                    name_part, ext_part = os.path.splitext(default_name)
-                    counter = 1
-                    unique_name = default_name
-                    while os.path.exists(os.path.join(dl_dir, unique_name)):
-                        unique_name = f"{name_part} ({counter}){ext_part}"
-                        counter += 1
-                    local_path = os.path.join(dl_dir, unique_name)
+                    dl_dir = await downloads_directory(page)
+                    local_path = _unique_path(dl_dir, default_name)
 
             if not local_path:
                 continue
@@ -253,7 +245,7 @@ async def handle_download_async(
         clear_selection_fn()
 
     if ad_service:
-        await ad_service.show_rewarded_interstitial(on_close=_do_downloads)
+        await ad_service.show_interstitial(on_close=_do_downloads)
     else:
         await _do_downloads()
 

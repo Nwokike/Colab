@@ -9,11 +9,11 @@ on:
       build_version:
         description: "Build version"
         required: true
-        default: "2.3.0"
+        default: "2.4.0"
       build_number:
         description: "Build number"
         required: true
-        default: "15"
+        default: "16"
 
 permissions:
   contents: write
@@ -22,8 +22,8 @@ env:
   PYTHONUTF8: "1"
   FLET_CLI_NO_RICH_OUTPUT: "1"
   UV_PYTHON: "3.14"
-  BUILD_VERSION: ${{ inputs.build_version || '2.3.0' }}
-  BUILD_NUMBER: ${{ inputs.build_number || '15' }}
+  BUILD_VERSION: ${{ inputs.build_version || '2.4.0' }}
+  BUILD_NUMBER: ${{ inputs.build_number || '16' }}
 
 jobs:
   # ─── 0. Verify: compile, lint, test before anything is published ─────────
@@ -122,7 +122,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
       - name: Pre-compile binary wheels (google-colab-cli, primp)
         run: |
           mkdir -p ${{ github.workspace }}/wheels
@@ -135,7 +135,7 @@ jobs:
       # Clear unused runner bulk, but KEEP the preinstalled NDK: deleting it
       # forced Gradle's sdkmanager to re-download NDK 28.2, and a corrupt zip
       # ("Error reading Zip content from a SeekableByteChannel") failed the
-      # 2.3.0 APK job. The AAB job builds fine with the preinstalled NDK.
+      # earlier APK job. The AAB job builds fine with the preinstalled NDK.
       - name: Free runner disk space
         run: |
           sudo rm -rf /usr/local/lib/android/sdk/cmdline-tools/latest.snapshot || true
@@ -177,7 +177,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
       - name: Pre-compile binary wheels (google-colab-cli, primp)
         run: |
           mkdir -p ${{ github.workspace }}/wheels
@@ -214,12 +214,26 @@ jobs:
   build-windows:
     needs: [prepare-release]
     runs-on: windows-latest
+    env:
+      WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
 
       - name: Build Windows Portable
         run: uv run flet build windows --yes --project collabshell --product "Colab Shell" --org ng.kiri --build-version ${{ env.BUILD_VERSION }} --build-number ${{ env.BUILD_NUMBER }} -v
+
+      - name: Sign Windows executable (optional)
+        if: ${{ env.WINDOWS_CERTIFICATE_BASE64 != '' }}
+        shell: pwsh
+        run: |
+          $certPath = Join-Path $env:RUNNER_TEMP "windows_cert.pfx"
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_BASE64))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe not found" }
+          & $signtool.FullName sign /fd SHA256 /f $certPath /p $env:WINDOWS_CERTIFICATE_PASSWORD /tr http://timestamp.digicert.com /td SHA256 "build\windows\collabshell.exe"
+          Remove-Item $certPath -Force
 
       - name: Generate Icon for Installer
         run: |
@@ -266,6 +280,17 @@ jobs:
           Set-Content -Path "installer.iss" -Value $IssContent -Encoding UTF8
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss
 
+      - name: Sign Windows installer (optional)
+        if: ${{ env.WINDOWS_CERTIFICATE_BASE64 != '' }}
+        shell: pwsh
+        run: |
+          $certPath = Join-Path $env:RUNNER_TEMP "windows_cert.pfx"
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_BASE64))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe not found" }
+          & $signtool.FullName sign /fd SHA256 /f $certPath /p $env:WINDOWS_CERTIFICATE_PASSWORD /tr http://timestamp.digicert.com /td SHA256 "build\installer\ColabShell_Setup.exe"
+          Remove-Item $certPath -Force
+
       - name: Upload directly to GitHub Release
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
@@ -285,7 +310,7 @@ jobs:
       - name: Install Linux Build Dependencies & Packaging Tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev rpm ruby ruby-dev
+          sudo apt-get install -y libgtk-3-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev libasound2-dev libsecret-1-dev libunwind-dev libmpv-dev libwebkit2gtk-4.1-dev clang cmake ninja-build pkg-config rpm ruby ruby-dev
           sudo gem install --no-document fpm
       - name: Build Linux Bundle
         run: uv run flet build linux --yes --project collabshell --product "Colab Shell" --org ng.kiri --build-version ${{ env.BUILD_VERSION }} --build-number ${{ env.BUILD_NUMBER }} -v

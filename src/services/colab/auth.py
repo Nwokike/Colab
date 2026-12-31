@@ -115,6 +115,107 @@ def _client_config() -> dict:
     )
 
 
+def _exchange_code(flow, code: str, verifier: str | None = None) -> dict:
+    """Exchange an authorization code and store/refresh the token.
+
+    Shared by the manual paste-code flow and desktop WebAuth. Clears the
+    oauthlib scope before exchange so partial consent does not raise, then
+    restores the granted scopes (colab-cli 0.8.1 behavior).
+    """
+    from google.auth.transport.requests import Request
+
+    from services.colab.cli_state import reset_client, set_token_json
+
+    if verifier:
+        flow.code_verifier = verifier
+        if hasattr(flow, "oauth2session"):
+            flow.oauth2session.code_verifier = verifier
+    if hasattr(flow, "oauth2session"):
+        flow.oauth2session.scope = None
+    token = (
+        flow.fetch_token(code=code, code_verifier=verifier)
+        if verifier
+        else flow.fetch_token(code=code)
+    )
+    if hasattr(flow, "oauth2session") and isinstance(token, dict):
+        flow.oauth2session.scope = token.get("scope")
+    creds = flow.credentials
+
+    # Same keyring entry the CLI reads (google-colab-cli / oauth_token).
+    # A locked keyring must fail here with a message the sign-in card can
+    # show, not surface as a bare KeyringLocked traceback.
+    from keyring.errors import KeyringLocked
+
+    try:
+        set_token_json(creds.to_json())
+    except KeyringLocked as exc:
+        raise RuntimeError(
+            "Your system keyring is locked. Unlock it and sign in again."
+        ) from exc
+    except TimeoutError as exc:
+        raise RuntimeError(
+            "The system keyring did not respond. Unlock it and sign in again."
+        ) from exc
+
+    creds.refresh(Request())
+    try:
+        set_token_json(creds.to_json())
+    except Exception:
+        # The pre-refresh token is already stored and its refresh_token
+        # is valid; the next check refreshes it again.
+        logger.warning("Could not store the refreshed token", exc_info=True)
+    reset_client()
+
+    import urllib.parse
+    import urllib.request
+
+    qs = urllib.parse.urlencode({"access_token": creds.token})
+    url = f"https://oauth2.googleapis.com/tokeninfo?{qs}"
+    with urllib.request.urlopen(url, timeout=10) as resp:
+        info = json.loads(resp.read().decode("utf-8"))
+
+    return {
+        "success": True,
+        "email": info.get("email", ""),
+        "error": "",
+    }
+
+
+def desktop_webauth_available(page) -> bool:
+    """True on Windows/Linux/macOS where Flet WebAuth loopback can run."""
+    try:
+        import flet as ft
+
+        return bool(
+            page is not None
+            and not getattr(page, "web", False)
+            and page.platform
+            in (
+                ft.PagePlatform.WINDOWS,
+                ft.PagePlatform.LINUX,
+                ft.PagePlatform.MACOS,
+            )
+        )
+    except Exception:
+        return False
+
+
+def _webauth_error_message(exc: BaseException) -> str:
+    code = str(getattr(exc, "code", "") or "").lower()
+    mapping = {
+        "cancelled": "Sign-in was cancelled.",
+        "timeout": "Sign-in timed out. Try again.",
+        "no_browser": "Could not open a browser for sign-in.",
+        "popup_blocked": "The sign-in window was blocked. Try again.",
+        "invalid_redirect_url": "The sign-in redirect was rejected.",
+        "concurrent_authenticate": "Another sign-in is already in progress.",
+    }
+    if code in mapping:
+        return mapping[code]
+    detail = str(exc).strip()
+    return f"Sign-in failed: {detail}" if detail else "Sign-in failed."
+
+
 async def get_auth_url_impl(service) -> str:
     """Generate the OAuth2 authorization URL for the user to visit."""
 
@@ -141,86 +242,127 @@ async def get_auth_url_impl(service) -> str:
 
 
 async def authenticate_oauth2_impl(service, code: str) -> dict:
-    """Complete the OAuth2 flow with the authorization code."""
+    """Complete the manual OAuth2 flow with the pasted authorization code."""
 
     def _auth(code):
         from colab_cli.auth import PUBLIC_SCOPES, REMOTE_REDIRECT_URI
-        from google.auth.transport.requests import Request
         from google_auth_oauthlib.flow import InstalledAppFlow
-
-        from services.colab.cli_state import set_token_json
 
         flow = InstalledAppFlow.from_client_config(_client_config(), PUBLIC_SCOPES)
         flow.redirect_uri = REMOTE_REDIRECT_URI
 
         verifier_path = _verifier_path()
-        fetch_kwargs = {"code": code}
+        verifier = None
         if os.path.exists(verifier_path):
             try:
-                with open(verifier_path, "r") as f:
-                    verifier = f.read().strip()
-                if verifier:
-                    flow.code_verifier = verifier
-                    fetch_kwargs["code_verifier"] = verifier
-                    if hasattr(flow, "oauth2session"):
-                        flow.oauth2session.code_verifier = verifier
+                with open(verifier_path) as f:
+                    verifier = f.read().strip() or None
             except Exception as e:
                 logger.error("Failed to load OAuth2 code verifier: %s", e)
-
-        flow.fetch_token(**fetch_kwargs)
-        creds = flow.credentials
-
-        if os.path.exists(verifier_path):
-            try:
-                os.remove(verifier_path)
-            except Exception:
-                logger.exception("Suppressed exception")
-
-        # Same keyring entry the CLI reads (google-colab-cli / oauth_token).
-        # A locked keyring must fail here with a message the sign-in card can
-        # show, not surface as a bare KeyringLocked traceback.
-        from keyring.errors import KeyringLocked
-
         try:
-            set_token_json(creds.to_json())
-        except KeyringLocked as exc:
-            raise RuntimeError(
-                "Your system keyring is locked. Unlock it and sign in again."
-            ) from exc
-        except TimeoutError as exc:
-            raise RuntimeError(
-                "The system keyring did not respond. Unlock it and sign in again."
-            ) from exc
-
-        creds.refresh(Request())
-        try:
-            set_token_json(creds.to_json())
-        except Exception:
-            # The pre-refresh token is already stored and its refresh_token
-            # is valid; the next check refreshes it again.
-            logger.warning("Could not store the refreshed token", exc_info=True)
-        from services.colab.cli_state import reset_client
-
-        reset_client()
-
-        import urllib.parse
-        import urllib.request
-
-        qs = urllib.parse.urlencode({"access_token": creds.token})
-        url = f"https://oauth2.googleapis.com/tokeninfo?{qs}"
-        with urllib.request.urlopen(url, timeout=10) as resp:
-            info = json.loads(resp.read().decode("utf-8"))
-
-        return {
-            "success": True,
-            "email": info.get("email", ""),
-            "error": "",
-        }
+            return _exchange_code(flow, code, verifier=verifier)
+        finally:
+            if os.path.exists(verifier_path):
+                try:
+                    os.remove(verifier_path)
+                except Exception:
+                    logger.exception("Suppressed exception")
 
     try:
         return await asyncio.to_thread(_auth, code)
     except Exception as e:
         return {"success": False, "email": "", "error": str(e)}
+
+
+async def authenticate_webauth_impl(service, page) -> dict:
+    """Desktop loopback OAuth using Flet 1.2's WebAuth service.
+
+    Opens the system browser, captures the loopback callback, exchanges the
+    code, and stores the token in the shared colab-cli keyring entry.
+    """
+    try:
+        import flet as ft
+        from colab_cli.auth import PUBLIC_SCOPES
+        from google_auth_oauthlib.flow import InstalledAppFlow
+
+        web_auth = ft.WebAuth()
+        try:
+            if web_auth not in page.services:
+                page.services.append(web_auth)
+        except Exception:
+            pass
+        session = await web_auth.start()
+        flow = InstalledAppFlow.from_client_config(_client_config(), PUBLIC_SCOPES)
+        flow.redirect_uri = session.redirect_url
+        auth_url, state = await asyncio.to_thread(
+            lambda: flow.authorization_url(
+                prompt="consent",
+                access_type="offline",
+                include_granted_scopes="true",
+            )
+        )
+        verifier = getattr(flow, "code_verifier", None)
+        try:
+            callback = await session.authenticate(auth_url, expect={"state": state})
+        except Exception as exc:
+            try:
+                await session.cancel()
+            except Exception:
+                pass
+            return {
+                "success": False,
+                "email": "",
+                "error": _webauth_error_message(exc),
+            }
+
+        import urllib.parse
+
+        parsed = urllib.parse.urlparse(callback or "")
+        params = urllib.parse.parse_qs(parsed.query or parsed.fragment or "")
+        error = (params.get("error") or [""])[0]
+        if error:
+            description = (params.get("error_description") or [error])[0]
+            result = {"success": False, "email": "", "error": str(description)}
+        else:
+            code = (params.get("code") or [""])[0]
+            if not code:
+                result = {
+                    "success": False,
+                    "email": "",
+                    "error": "Google did not return an authorization code.",
+                }
+            else:
+                try:
+                    result = await asyncio.to_thread(
+                        _exchange_code, flow, code, verifier
+                    )
+                except Exception as exc:
+                    result = {
+                        "success": False,
+                        "email": "",
+                        "error": str(exc),
+                    }
+
+        if result.get("success"):
+            html = (
+                "<html><body style='font-family:sans-serif;text-align:center;"
+                "padding:40px'><h2>You're signed in</h2><p>You can close this "
+                "window and return to Colab Shell.</p></body></html>"
+            )
+        else:
+            html = (
+                "<html><body style='font-family:sans-serif;text-align:center;"
+                "padding:40px'><h2>Sign-in didn't finish</h2><p>Return to "
+                "Colab Shell and try again.</p></body></html>"
+            )
+        try:
+            await session.finish(html=html)
+        except Exception:
+            pass
+        return result
+    except Exception as exc:
+        logger.warning("Desktop WebAuth failed: %s", exc)
+        return {"success": False, "email": "", "error": _webauth_error_message(exc)}
 
 
 async def check_auth_impl(service) -> dict:
@@ -230,7 +372,6 @@ async def check_auth_impl(service) -> dict:
         import urllib.parse
         import urllib.request
 
-        from colab_cli.auth import PUBLIC_SCOPES
         from google.auth.transport.requests import Request as _Req
         from google.oauth2.credentials import Credentials
 
@@ -265,7 +406,7 @@ async def check_auth_impl(service) -> dict:
                 return result(False, "unauthenticated")
             try:
                 creds = Credentials.from_authorized_user_info(
-                    json.loads(token_json), PUBLIC_SCOPES
+                    json.loads(token_json)
                 )
             except ValueError:
                 # A malformed keyring entry must not read as a Google outage:
@@ -352,11 +493,18 @@ async def clear_token_impl(service) -> bool:
         from core.storage_patch import resolve_storage_dir
         from services.colab.cli_state import delete_token, reset_client
 
+        removed = False
         try:
-            removed = delete_token()
+            from colab_cli.auth import clear_oauth_token
+
+            removed = bool(clear_oauth_token())
         except Exception:
-            logger.warning("Keyring delete failed", exc_info=True)
-            removed = False
+            logger.warning("Upstream clear_oauth_token failed", exc_info=True)
+            try:
+                removed = bool(delete_token())
+            except Exception:
+                logger.warning("Keyring delete failed", exc_info=True)
+                removed = False
         reset_client()
         # A pre-keyring install may still have the old file; remove it too.
         legacy = os.path.join(resolve_storage_dir(), "token.json")

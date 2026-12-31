@@ -1,21 +1,21 @@
 [project]
 name = "collabshell"
-version = "2.3.0"
+version = "2.4.0"
 description = "Colab Shell: Notebook and TTY client for Google Colab"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
     # The flet packages are co-released and cross-pinned: every extension
-    # requires its own flet exactly, and flet-cli 1.1.4 refuses to build an
+    # requires its own flet exactly, and flet-cli 1.2.3 refuses to build an
     # app whose flet pin differs from the CLI. They move together.
-    "flet==1.1.4",
-    "flet-ads==1.1.4",
-    "flet-notifications==1.1.4",
+    "flet==1.2.3",
+    "flet-ads==1.2.3",
+    "flet-notifications==1.2.3",
     "httpx>=0.29.0",
-    "flet-cli==1.1.4; sys_platform == 'win32'",
-    "flet-desktop==1.1.4; sys_platform == 'win32'",
-    "flet-terminal==0.4.2",
-    "google-colab-cli==0.8.0",
+    "flet-cli==1.2.3; sys_platform == 'win32'",
+    "flet-desktop==1.2.3; sys_platform == 'win32'",
+    "flet-terminal==0.5.2",
+    "google-colab-cli==0.8.1",
     # The CLI stores OAuth tokens in the OS keyring. Our auth flow uses the
     # same keyring entry, so keyring is declared directly.
     "keyring>=25.7.0",
@@ -36,7 +36,7 @@ dependencies = [
 [tool.flet]
 org = "ng.kiri"
 product = "Colab Shell"
-build_number = 15
+build_number = 16
 # The light desktop client does not bundle flet-terminal (terminals render as
 # unknown controls under `flet run`); the full client does.
 desktop_flavor = "full"

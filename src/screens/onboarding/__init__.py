@@ -37,12 +37,60 @@ def OnboardingScreen() -> ft.Control:
     auth_code_ref = ft.use_ref(None)
     is_submitting_ref = ft.use_ref(False)
 
+    try:
+        from services.colab.auth import desktop_webauth_available
+
+        webauth_available = desktop_webauth_available(page)
+    except Exception:
+        webauth_available = False
+
     # ── Auth handlers ─────────────────────────────────────────────────────────
+    async def _apply_auth_result(result: dict) -> bool:
+        if result.get("success"):
+            state.is_authenticated = True
+            state.auth_email = result.get("email", "")
+            set_auth_status(f"✅ Signed in as {state.auth_email}")
+            set_auth_status_color(AppColors.SUCCESS)
+            # Fire-and-forget usage prefetch (warms the shared cache for
+            # the Home chip; never blocks sign-in flow).
+            try:
+                from services.usage_cache import get_usage_cached
+
+                async def _prefetch_after_signin():
+                    try:
+                        await get_usage_cached(services, state.auth_method)
+                    except Exception as ex:
+                        logger.debug("Usage prefetch failed: %s", ex)
+
+                page.run_task(_prefetch_after_signin)
+            except Exception as ex:
+                logger.debug("Usage prefetch scheduling failed: %s", ex)
+            return True
+        err = result.get("error", "Invalid authorization code")
+        set_auth_status(f"❌ {err}")
+        set_auth_status_color(AppColors.ERROR)
+        return False
+
     async def _start_auth(e=None):
         if not services.colab:
             return
         set_is_loading_auth(True)
         set_auth_status("")
+
+        if webauth_available:
+            set_auth_status("Opening your browser…")
+            set_auth_status_color(ft.Colors.ON_SURFACE_VARIANT)
+            try:
+                result = await services.colab.authenticate_webauth(page)
+            except Exception as ex:
+                logger.error("WebAuth sign-in failed: %s", ex)
+                result = {"success": False, "email": "", "error": str(ex)}
+            ok = await _apply_auth_result(result)
+            set_is_loading_auth(False)
+            if not ok:
+                # Offer the manual copy-paste flow as a fallback.
+                set_show_verify(True)
+            return
 
         try:
             auth_url = await services.colab.get_auth_url()
@@ -76,33 +124,18 @@ def OnboardingScreen() -> ft.Control:
         set_auth_status("Verifying code...")
         set_auth_status_color(ft.Colors.ON_SURFACE_VARIANT)
 
+        field = auth_code_ref.current
+        if field is not None and hasattr(field, "blur"):
+            try:
+                await field.blur()
+            except Exception:
+                pass
+
         try:
             result = await services.colab.authenticate_oauth2(code)
-            if result.get("success"):
-                state.is_authenticated = True
-                state.auth_email = result.get("email", "")
-                set_auth_status(f"✅ Signed in as {state.auth_email}")
-                set_auth_status_color(AppColors.SUCCESS)
-                set_is_loading_auth(False)
-                # Fire-and-forget usage prefetch (warms the shared cache for
-                # the Home chip; never blocks sign-in flow).
-                try:
-                    from services.usage_cache import get_usage_cached
-
-                    async def _prefetch_after_signin():
-                        try:
-                            await get_usage_cached(services, state.auth_method)
-                        except Exception as ex:
-                            logger.debug("Usage prefetch failed: %s", ex)
-
-                    page.run_task(_prefetch_after_signin)
-                except Exception as ex:
-                    logger.debug("Usage prefetch scheduling failed: %s", ex)
-            else:
-                err = result.get("error", "Invalid authorization code")
-                set_auth_status(f"❌ {err}")
-                set_auth_status_color(AppColors.ERROR)
-                set_is_loading_auth(False)
+            ok = await _apply_auth_result(result)
+            set_is_loading_auth(False)
+            if not ok:
                 is_submitting_ref.current = False
         except Exception as ex:
             logger.error("OAuth verification failed: %s", ex)
@@ -153,6 +186,7 @@ def OnboardingScreen() -> ft.Control:
                 is_loading_auth=is_loading_auth,
                 on_start_auth=lambda e: page.run_task(_start_auth, e),
                 on_submit_code=lambda e: page.run_task(_submit_code, e),
+                webauth_available=webauth_available,
             )
 
     # ── Page indicator dots ───────────────────────────────────────────────────

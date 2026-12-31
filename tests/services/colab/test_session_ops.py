@@ -314,18 +314,18 @@ def test_old_sessions_record_loads_under_new_model():
 
 
 def test_resolve_assign_shape_mapping():
-    """Upstream shape mapping: High-RAM for choice accelerators, None for
-    single-shape ones (L4/V5E1/V6E1) and when off."""
+    """Upstream 0.8.1 shape mapping: High-RAM for choice accelerators,
+    STANDARD for single-shape ones (L4/V5E1/V6E1) and when off."""
     from colab_cli.client import Accelerator, Shape, resolve_assign_shape
 
     assert resolve_assign_shape(Accelerator.NONE, high_mem=True) == Shape.HIGH_RAM
     assert resolve_assign_shape(Accelerator.T4, high_mem=True) == Shape.HIGH_RAM
     assert resolve_assign_shape(Accelerator.A100, high_mem=True) == Shape.HIGH_RAM
-    assert resolve_assign_shape(Accelerator.L4, high_mem=True) is None
-    assert resolve_assign_shape(Accelerator.V5E1, high_mem=True) is None
-    assert resolve_assign_shape(Accelerator.V6E1, high_mem=True) is None
-    assert resolve_assign_shape(Accelerator.A100, high_mem=False) is None
-    assert resolve_assign_shape(Accelerator.NONE) is None
+    assert resolve_assign_shape(Accelerator.L4, high_mem=True) == Shape.STANDARD
+    assert resolve_assign_shape(Accelerator.V5E1, high_mem=True) == Shape.STANDARD
+    assert resolve_assign_shape(Accelerator.V6E1, high_mem=True) == Shape.STANDARD
+    assert resolve_assign_shape(Accelerator.A100, high_mem=False) == Shape.STANDARD
+    assert resolve_assign_shape(Accelerator.NONE) == Shape.STANDARD
 
 
 def test_new_session_high_mem_persists_shape_and_history(history):
@@ -367,7 +367,7 @@ def test_new_session_high_mem_persists_shape_and_history(history):
 
 
 def test_new_session_standard_shape_by_default():
-    """Creation without high_mem persists STANDARD and omits the URL param."""
+    """Creation without high_mem persists STANDARD and sends Shape.STANDARD."""
     import uuid
 
     svc = _service()
@@ -390,7 +390,9 @@ def test_new_session_standard_shape_by_default():
     ):
         result = asyncio.run(session_ops.new_session_impl(svc, name="s3"))
 
-    assert captured["shape"] is None
+    from colab_cli.client import Shape
+
+    assert captured["shape"] == Shape.STANDARD
     assert store.sessions["s3"].machine_shape == "STANDARD"
     assert result["machine_shape"] == "STANDARD"
 
@@ -448,8 +450,8 @@ def test_new_session_503_high_mem_surfaces_free_account_copy():
             raise AssertionError("expected ValueError for 503+high-mem")
 
 
-def test_new_session_503_without_high_mem_reraises():
-    """A 503 unrelated to High RAM is not swallowed by the friendly branch."""
+def test_new_session_503_without_high_mem_surfaces_capacity_copy():
+    """A 503 without High RAM gets the 0.8.1 ToS/capacity guidance."""
     import uuid
 
     from colab_cli.client import ColabRequestError
@@ -468,7 +470,8 @@ def test_new_session_503_without_high_mem_reraises():
     ):
         try:
             asyncio.run(session_ops.new_session_impl(svc, name="s6"))
-        except ColabRequestError:
-            pass
+        except ValueError as e:
+            assert "HTTP 503" in str(e)
+            assert "Terms of Service" in str(e)
         else:
-            raise AssertionError("expected ColabRequestError for plain 503")
+            raise AssertionError("expected ValueError for plain 503")

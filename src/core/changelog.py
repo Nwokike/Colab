@@ -3,6 +3,23 @@ date — works fully offline. One line per release; keep the entry for the
 current APP_VERSION in sync when bumping (guarded by tests)."""
 
 CHANGELOG: dict[str, str] = {
+    "2.4.0": (
+        "- Flet 1.2.3, flet-terminal 0.5.2 and Google Colab CLI 0.8.1\n"
+        "- Terminal rebuilt on flet-terminal's 1:1 xterm.dart wrapper with\n"
+        "  app-composed extra keys, themes and zoom\n"
+        "- Native ads replace banners: themed Medium cards, Small in the\n"
+        "  terminal and alternating slots, no glass wrappers; premium and\n"
+        "  desktop stay ad-free\n"
+        "- Rewarded ads: the wallet top-up grants credits only after the\n"
+        "  ad's reward event; downloads and export use the interstitial gate\n"
+        "  and always run when no ad is available (desktop, premium, no fill)\n"
+        "- Desktop sign-in opens the browser and completes automatically via\n"
+        "  loopback WebAuth; Android keeps the paste-code flow\n"
+        "- Settings: ad privacy options, Colab Public API toggle; better\n"
+        "  allocation and Drive propagation errors from colab-cli 0.8.1\n"
+        "- Builds: Flet 1.2 JDK 21 / Linux WebKit requirements, optional\n"
+        "  Windows Authenticode signing hooks"
+    ),
     "2.3.0": (
         "- Flet 1.1.4 and Google Colab CLI 0.8.0 across the app\n"
         "- Sign-in tokens move to the OS keyring on desktop (a private\n"

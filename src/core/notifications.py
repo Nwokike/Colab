@@ -43,10 +43,14 @@ def show_notification(
             behavior=ft.SnackBarBehavior.FLOATING,
             dismiss_direction=ft.DismissDirection.HORIZONTAL,
             duration=3000 if not persist else None,
-            open=True,
         )
-        page.overlay.append(snack)
-        page.update()
+        if callable(getattr(page, "show_dialog", None)):
+            page.show_dialog(snack)
+        else:
+            # Older test harnesses without a dialog stack still render.
+            snack.open = True
+            page.overlay.append(snack)
+            page.update()
     except Exception as ex:
         logger.warning("Failed to show floating notification: %s", ex)
 

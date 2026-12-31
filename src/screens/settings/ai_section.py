@@ -18,7 +18,27 @@ from services import ai_credits
 logger = logging.getLogger("AssistantSettings")
 
 
-def _row(title: str, subtitle: str, trailing=None, icon=None) -> ft.Control:
+def _narrow_layout(fallback_page=None) -> bool:
+    """True below the 600px breakpoint, re-rendering when the window resizes."""
+    try:
+        return bool(ft.use_page_size(lambda size: size.width < 600))
+    except Exception:
+        try:
+            page = getattr(fallback_page, "width", None)
+            if page is None:
+                page = getattr(ft.context.page, "width", None)
+            return bool(page and page < 600)
+        except Exception:
+            return False
+
+
+def _row(
+    title: str,
+    subtitle: str,
+    trailing=None,
+    icon=None,
+    narrow: bool = False,
+) -> ft.Control:
     # Every row carries an icon that says what the row IS — the assistant
     # sparkle, a memory chip for the model, a bolt for credits — so the
     # assistant card scans like every other settings card instead of one
@@ -46,13 +66,7 @@ def _row(title: str, subtitle: str, trailing=None, icon=None) -> ft.Control:
     # control goes UNDER the label — stacked, never beside it. The model row's
     # "Assistant model · ~200 req/hr … [Change]" crammed three things into one
     # line on a phone and wrapped badly; wide screens keep them side by side.
-    try:
-        page = ft.context.page
-    except Exception:
-        page = None
-    is_narrow = bool(page and getattr(page, "width", None) and page.width < 600)
-
-    if trailing is not None and is_narrow:
+    if trailing is not None and narrow:
         return ft.Column(
             controls=[
                 ft.Row(
@@ -131,6 +145,7 @@ def _router_status_line(state) -> str:
 def build_ai_section(page: ft.Page, state, services) -> ft.Column:
     """The ASSISTANT settings block."""
     credits = getattr(services, "credits", None)
+    narrow = _narrow_layout(page)
 
     async def _credits_copy_async() -> str:
         if credits is None:
@@ -315,6 +330,7 @@ def build_ai_section(page: ft.Page, state, services) -> ft.Column:
             tight=True,
         ),
         icon=ft.Icons.MEMORY_ROUNDED,
+        narrow=narrow,
     )
 
     return ft.Column(
@@ -331,6 +347,7 @@ def build_ai_section(page: ft.Page, state, services) -> ft.Column:
                             "chat.",
                             trailing=thinking_dropdown,
                             icon=ft.Icons.PSYCHOLOGY_ROUNDED,
+                            narrow=narrow,
                         ),
                         ft.Divider(height=tokens.SPACE_SM),
                         _row(
@@ -338,6 +355,7 @@ def build_ai_section(page: ft.Page, state, services) -> ft.Column:
                             "The local model router that answers the assistant. "
                             "It starts automatically.",
                             icon=ft.Icons.ROUTER_ROUNDED,
+                            narrow=narrow,
                         ),
                         ft.Container(
                             content=ft.Column(
@@ -353,6 +371,7 @@ def build_ai_section(page: ft.Page, state, services) -> ft.Column:
                             "Credits",
                             ai_credits.credits_are_for_copy(),
                             icon=ft.Icons.BOLT_ROUNDED,
+                            narrow=narrow,
                         ),
                         ft.Container(
                             content=credits_text,

@@ -1,7 +1,6 @@
 """Markdown that cannot crash the packaged Flet client on GitHub alerts.
 
-Flet 1.1.4's desktop client pins flutter_markdown_plus 1.0.12, whose inline
-builder throws ``Bad state: Too many elements`` on ``> [!NOTE]`` (and TIP /
+The packaged Flet desktop client's flutter_markdown_plus builder throws ``Bad state: Too many elements`` on ``> [!NOTE]`` (and TIP /
 IMPORTANT / WARNING / CAUTION). Neutralizing the marker keeps the text and
 the tables working, including indented and nested blockquotes; fenced code is
 left untouched.

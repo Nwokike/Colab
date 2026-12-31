@@ -1,11 +1,16 @@
-"""Premium ad-gating tests.
+"""Premium ad-gating and Flet 1.2 native/rewarded ad tests.
 
-The product promise is "a paying user never sees an ad", so these pin the two
-banner surfaces, the interstitial preload/show, and that a Play build offers no
-premium at all. Ports the ad half of ktv-player/tests/test_premium.py.
+The product promise is "a paying user never sees an ad"; these pin the native
+ad slots, the interstitial preloader, the rewarded reward-only path, and that
+a Play build offers no premium at all.
 """
 
+from __future__ import annotations
+
+import asyncio
+import inspect
 import sys
+import time
 import types
 from pathlib import Path
 
@@ -22,175 +27,330 @@ from core.state import state
 @pytest.fixture(autouse=True)
 def _clean_state():
     state.is_premium = False
+    state.last_interstitial_ts = 0.0
     yield
     state.is_premium = False
+    state.last_interstitial_ts = 0.0
 
 
 import flet as ft
 
 
 class _FakePage:
-    """A page whose platform is the real PagePlatform enum.
-
-    ``page.platform`` IS the enum — ``PagePlatform.is_mobile()`` is a method on
-    it, which is why ``build_banner_ad`` can compare it directly while
-    ``AdService._is_mobile`` can call ``.is_mobile()``.
-    """
+    """A page whose platform is the real PagePlatform enum."""
 
     def __init__(self, mobile: bool = True):
         self.platform = ft.PagePlatform.ANDROID if mobile else ft.PagePlatform.WINDOWS
-        self.web = False  # AdService._is_mobile checks page.web
-        self.services = []  # AdService checks page.services
+        self.web = False
+        self.services = []
+        self.theme_mode = ft.ThemeMode.LIGHT
+        self.platform_brightness = ft.Brightness.LIGHT
 
     def run_task(self, fn, *args):
-        import asyncio
-
         result = fn(*args)
-        if asyncio.iscoroutine(result):
-            asyncio.run(result)
+        if inspect.iscoroutine(result):
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                asyncio.run(result)
+            else:
+                loop.create_task(result)
 
     def update(self):
         pass
 
 
-def _ad_service(mobile: bool = True, can_request: bool = True):
-    """An AdService with ads "available" but nothing loaded."""
+def _ad_service(mobile: bool = True):
     from services.ad_service import AdService
 
-    svc = AdService(_FakePage(mobile))
-    svc._can_request_ads = can_request
-    return svc
+    return AdService(_FakePage(mobile))
 
 
-# ── the banner ─────────────────────────────────────────────────────────────
+# ── native ads ──────────────────────────────────────────────────────────────
 
 
-def test_banner_getter_collapses_when_premium():
-    """The service gate: premium returns the 0x0 placeholder."""
-    svc = _ad_service()
-    state.is_premium = True
-    paid = svc.get_banner_ad()
-    assert getattr(paid, "width", 0) == 0
-    assert getattr(paid, "height", 0) == 0
-
-
-def test_banner_getter_is_not_premium_gated_when_free():
-    svc = _ad_service()
-    state.is_premium = False
-    assert svc._premium is False, "the premium gate must not fire when free"
-
-
-def test_banner_is_hidden_on_desktop_even_when_free():
-    svc = _ad_service(mobile=False)
-    banner = svc.get_banner_ad()
-    assert getattr(banner, "width", 0) == 0
-
-
-def test_styled_banner_skips_construction_when_premium(monkeypatch):
-    """Premium must not even build an ad control.
-
-    The real constructor needs a live page (0x0 either way headlessly), so this
-    counts constructions instead of measuring pixels.
-    """
+def _spy_native_ad(monkeypatch):
     import flet_ads as fta
 
-    from core.styles import build_banner_ad
-
     built = []
-    original = fta.BannerAd
 
     class _Spy:
         def __init__(self, **kwargs):
             built.append(kwargs)
+            self.kwargs = kwargs
 
-    monkeypatch.setattr(fta, "BannerAd", _Spy)
+    monkeypatch.setattr(fta, "NativeAd", _Spy)
+    from components import native_ad
 
+    native_ad.clear_native_ad_pool()
+    return built
+
+
+def test_native_ad_builds_medium_with_theme_and_no_glass(monkeypatch):
+    import flet_ads as fta
+
+    from components import native_ad
+
+    built = _spy_native_ad(monkeypatch)
     page = _FakePage(mobile=True)
     state.is_premium = False
-    build_banner_ad(page)
-    assert built, "a free user must get a banner built"
+    wrapper = native_ad.build_native_ad(page, size="medium")
 
-    built.clear()
+    assert len(built) == 1
+    style = built[0]["template_style"]
+    assert style.template_type == fta.NativeAdTemplateType.MEDIUM
+    assert style.bgcolor  # theme surface, not default/None
+    # The wrapper is layout-only: no glass card around the ad.
+    assert wrapper.bgcolor is None
+    assert wrapper.border is None
+    assert wrapper.border_radius is None
+    assert wrapper.content is not None
+
+
+def test_native_ad_small_uses_small_template(monkeypatch):
+    import flet_ads as fta
+
+    from components import native_ad
+
+    built = _spy_native_ad(monkeypatch)
+    native_ad.build_native_ad(_FakePage(mobile=True), size="small")
+    assert built[0]["template_style"].template_type == (
+        fta.NativeAdTemplateType.SMALL
+    )
+
+
+def test_native_ad_skips_construction_when_premium(monkeypatch):
+    from components import native_ad
+
+    built = _spy_native_ad(monkeypatch)
     state.is_premium = True
-    build_banner_ad(page)
-    assert built == [], "a premium user must get no ad control at all"
-    monkeypatch.setattr(fta, "BannerAd", original)
-
-# ── interstitials ──────────────────────────────────────────────────────────
+    ad = native_ad.build_native_ad(_FakePage(mobile=True))
+    assert built == []
+    assert getattr(ad, "width", 0) == 0 and getattr(ad, "height", 0) == 0
 
 
-def test_preload_skipped_when_premium():
-    import asyncio
+def test_native_ad_hidden_on_desktop_even_when_free(monkeypatch):
+    from components import native_ad
 
-    svc = _ad_service()
-    state.is_premium = True
-    asyncio.run(svc.preload_interstitial())
-    assert svc.interstitial is None
-
-
-def test_preload_is_not_premium_gated_when_free():
-    """Premium is the only reason preload returns early."""
-    import asyncio
-
-    svc = _ad_service()
+    built = _spy_native_ad(monkeypatch)
     state.is_premium = False
-    asyncio.run(svc.preload_interstitial())
-    assert svc._premium is False, "the premium gate must not fire when free"
-    assert svc.interstitial is not None, "a free user gets an interstitial built"
+    ad = native_ad.build_native_ad(_FakePage(mobile=False))
+    assert built == []
+    assert getattr(ad, "width", 0) == 0
 
 
-def test_show_interstitial_blocked_when_premium():
-    import asyncio
+def test_native_ad_pool_reuses_and_clears(monkeypatch):
+    from components import native_ad
 
-    svc = _ad_service()
-    svc.interstitial = object()  # a preloaded ad
-    state.is_premium = True
-    assert asyncio.run(svc.show_interstitial()) is False
+    built = _spy_native_ad(monkeypatch)
+    page = _FakePage(mobile=True)
+    state.is_premium = False
+    first = native_ad.pooled_native_ad("home-1", size="medium", page=page)
+    again = native_ad.pooled_native_ad("home-1", size="medium", page=page)
+    assert first is again
+    assert len(built) == 1
+    other = native_ad.pooled_native_ad("home-1", size="small", page=page)
+    assert other is not first
+    assert len(built) == 2
+    native_ad.clear_native_ad_pool()
+    rebuilt = native_ad.pooled_native_ad("home-1", size="medium", page=page)
+    assert rebuilt is not first
+    assert len(built) == 3
 
 
-def test_show_interstitial_allowed_when_free():
-    import asyncio
+# ── interstitial preloader ──────────────────────────────────────────────────
 
-    svc = _ad_service()
 
-    class _Ad:
+def _spy_preloader(monkeypatch):
+    import flet_ads as fta
+
+    made = []
+
+    class _SpyPreloader:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            self.show_calls = 0
+            self.show_error = None
+            made.append(self)
+
         async def show(self):
-            return None
+            self.show_calls += 1
+            if self.show_error:
+                raise self.show_error
 
-    svc.interstitial = _Ad()
-    svc._interstitial_loaded = True
-    state.last_interstitial_ts = 0.0  # not inside another test's cooldown
-    assert asyncio.run(svc.show_interstitial()) is True
-
-
-# ── the rewarded top-up is granted only for a real ad ─────────────────────
+    monkeypatch.setattr(fta, "AdPreloader", _SpyPreloader)
+    return made
 
 
-def test_rewarded_ad_grants_nothing_when_no_ad_can_show():
-    """The no-ad fallback path (desktop/web) must return False and grant
-    nothing: credits are earned only by an ad that was actually shown."""
-    import asyncio
+def test_preload_skipped_when_premium(monkeypatch):
+    made = _spy_preloader(monkeypatch)
+    svc = _ad_service()
+    state.is_premium = True
+    asyncio.run(svc.preload_interstitial())
+    assert svc._interstitial_preloader is None
+    assert made == []
 
-    svc = _ad_service(mobile=False)  # not mobile: the no-ad fallback path
+
+def test_preload_builds_free_preloader(monkeypatch):
+    made = _spy_preloader(monkeypatch)
+    svc = _ad_service()
+    asyncio.run(svc.preload_interstitial())
+    assert len(made) == 1
+    assert made[0].kwargs["ad_format"].name == "INTERSTITIAL"
+    assert svc._interstitial_preloader is made[0]
+
+
+def test_show_interstitial_blocked_when_premium(monkeypatch):
+    made = _spy_preloader(monkeypatch)
+    svc = _ad_service()
+    state.is_premium = True
     seen = []
-    ok = asyncio.run(svc.show_rewarded_interstitial(lambda: seen.append(1)))
+    ok = asyncio.run(svc.show_interstitial(on_close=lambda: seen.append(1)))
+    assert ok is False
+    assert seen == [1]  # callback still runs so gated actions never stall
+    assert made == []
+
+
+def test_show_interstitial_allowed_when_free(monkeypatch):
+    made = _spy_preloader(monkeypatch)
+    svc = _ad_service()
+    state.last_interstitial_ts = 0.0
+    calls = []
+    ok = asyncio.run(svc.show_interstitial(on_close=lambda: calls.append(1)))
+    assert ok is True
+    assert made and made[0].show_calls == 1
+    assert calls == []  # open until the close event
+    made[0].kwargs["on_close"](None)
+    assert calls == [1]
+
+
+def test_interstitial_gap_skips_and_runs_callback(monkeypatch):
+    made = _spy_preloader(monkeypatch)
+    svc = _ad_service()
+    state.last_interstitial_ts = time.time()
+    seen = []
+    ok = asyncio.run(svc.show_interstitial(on_close=lambda: seen.append(1)))
+    assert ok is False
+    assert seen == [1]
+    assert made == []
+
+
+def test_interstitial_show_failure_still_runs_callback(monkeypatch):
+    _spy_preloader(monkeypatch)
+    svc = _ad_service()
+    state.last_interstitial_ts = 0.0
+    seen = []
+    preloader = svc._ensure_interstitial_preloader()
+    preloader.show_error = RuntimeError("no fill")
+    ok = asyncio.run(svc.show_interstitial(on_close=lambda: seen.append(1)))
+    assert ok is False
+    assert seen == [1]
+
+
+# ── rewarded ad: reward only on on_reward, never on close ──────────────────
+
+
+def _spy_rewarded(monkeypatch):
+    import flet_ads as fta
+
+    made = []
+
+    class _SpyRewarded:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            self.show_calls = 0
+            self.load_calls = 0
+            made.append(self)
+
+        async def show(self):
+            self.show_calls += 1
+
+        async def load(self):
+            self.load_calls += 1
+
+    monkeypatch.setattr(fta, "RewardedAd", _SpyRewarded)
+    return made
+
+
+def test_rewarded_ad_unavailable_on_desktop_grants_nothing(monkeypatch):
+    made = _spy_rewarded(monkeypatch)
+    svc = _ad_service(mobile=False)
+    seen = []
+    ok = asyncio.run(svc.show_rewarded_ad(lambda: seen.append(1)))
     assert ok is False
     assert seen == []
+    assert made == []
 
 
-def test_rewarded_ad_grants_nothing_for_premium():
-    """A premium user never sees ads and must never be granted top-up."""
-    import asyncio
-
+def test_rewarded_ad_unavailable_for_premium(monkeypatch):
+    made = _spy_rewarded(monkeypatch)
     state.is_premium = True
     svc = _ad_service(mobile=True)
     seen = []
-    ok = asyncio.run(svc.show_rewarded_interstitial(lambda: seen.append(1)))
+    ok = asyncio.run(svc.show_rewarded_ad(lambda: seen.append(1)))
     assert ok is False
     assert seen == []
+    assert made == []
 
 
-# ── the premium surface ────────────────────────────────────────────────────
+def test_rewarded_ad_grants_only_on_reward(monkeypatch):
+    made = _spy_rewarded(monkeypatch)
+    svc = _ad_service(mobile=True)
+    rewards, failures = [], []
+    ok = asyncio.run(
+        svc.show_rewarded_ad(
+            lambda: rewards.append(1), on_failure=lambda: failures.append(1)
+        )
+    )
+    assert ok is True
+    assert len(made) == 1
+    ad = made[0]
+    # Loading completes -> show is called.
+    ad.kwargs["on_load"](None)
+    assert ad.show_calls >= 1
+    # Reward fires -> callback runs.
+    ad.kwargs["on_reward"](None)
+    assert rewards == [1]
+    assert failures == []
+    # Close after reward must not grant a second time or call failure.
+    ad.kwargs["on_close"](None)
+    assert rewards == [1]
+    assert failures == []
+
+
+def test_rewarded_ad_early_close_calls_failure_not_reward(monkeypatch):
+    made = _spy_rewarded(monkeypatch)
+    svc = _ad_service(mobile=True)
+    rewards, failures = [], []
+    asyncio.run(
+        svc.show_rewarded_ad(
+            lambda: rewards.append(1), on_failure=lambda: failures.append(1)
+        )
+    )
+    ad = made[0]
+    ad.kwargs["on_load"](None)
+    # User closes before the reward event.
+    ad.kwargs["on_close"](None)
+    assert rewards == []
+    assert failures == [1]
+
+
+def test_rewarded_ad_error_calls_failure(monkeypatch):
+    made = _spy_rewarded(monkeypatch)
+    svc = _ad_service(mobile=True)
+    rewards, failures = [], []
+    asyncio.run(
+        svc.show_rewarded_ad(
+            lambda: rewards.append(1), on_failure=lambda: failures.append(1)
+        )
+    )
+    ad = made[0]
+    ad.kwargs["on_error"](types.SimpleNamespace(message="no fill"))
+    assert rewards == []
+    assert failures == [1]
+
+
+# ── premium surface sanity ──────────────────────────────────────────────────
 
 
 def test_settings_ai_section_reports_the_premium_cap():
@@ -206,8 +366,6 @@ def test_settings_ai_section_reports_the_premium_cap():
     )
 
     async def _balance():
-        # daily_cap/get_balance read state.is_premium LIVE (DDGS parity) —
-        # no parameters since the 50-vs-500 boot-order fix.
         return 500 if state_.is_premium else 50
 
     def _cap():
@@ -221,8 +379,8 @@ def test_settings_ai_section_reports_the_premium_cap():
         ad_service=None,
         premium=types.SimpleNamespace(available=True),
     )
-    ai_section.build_ai_section(page, state_, services)  # schedules the load
-    column = ai_section.build_ai_section(page, state_, services)  # rebuild
+    ai_section.build_ai_section(page, state_, services)
+    column = ai_section.build_ai_section(page, state_, services)
     texts = _flatten(column)
     assert any("500" in t for t in texts), texts
 

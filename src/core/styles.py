@@ -105,20 +105,6 @@ def solid_card(content: ft.Control, **kwargs) -> ft.Container:
     )
 
 
-def build_banner_ad(page: ft.Page, unit_id: str | None = None) -> ft.Control:
-    """The canonical Sherlock banner builder (components/banner_ad.py).
-
-    Kept here as an alias because a dozen screens still import it from
-    styles; new code should import pooled_banner_ad and use a slot. The
-    old styles-local body (premium gate, per-render fresh BannerAd) is gone —
-    the per-render rebuild was what made the terminal banner flash and look
-    like it vanished on the phone.
-    """
-    from components.banner_ad import build_banner_ad as _build
-
-    return _build(page)
-
-
 def hardware_badge(accelerator: str, variant: str = "") -> ft.Container:
     """Build a colored hardware chip (CPU=gray, GPU=amber, TPU=blue)."""
     from core.theme import AppColors

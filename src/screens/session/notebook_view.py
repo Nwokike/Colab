@@ -21,12 +21,13 @@ import flet as ft
 # kernel is shared with the user's own tabs).
 _ASSISTANT_TAB_NAME = "Assistant"
 
-from components.banner_ad import pooled_banner_ad
 from components.env_dialog import show_env_override_dialog
+from components.native_ad import pooled_native_ad
 from components.notebook_cell import CellData, NotebookCell
 from components.notebook_toolbar import build_notebook_toolbar
 from components.shortcuts_help import open_shortcuts_help
 from core import tokens
+from core.downloads import downloads_directory
 from core.shortcuts import Binding
 from core.stdin_hook import show_stdin_dialog
 from screens.files.modal import show_manage_files_modal
@@ -987,10 +988,7 @@ def NotebookView(
             return
         filename = f"{session_name}_{tab['name'].replace(' ', '_')}.py"
         if page.platform.is_mobile():
-            dl_dir = "/storage/emulated/0/Download"
-            if not os.path.exists(dl_dir):
-                dl_dir = os.path.join(os.path.expanduser("~"), "Downloads")
-            os.makedirs(dl_dir, exist_ok=True)
+            dl_dir = await downloads_directory(page)
             path = os.path.join(dl_dir, filename)
         else:
             try:
@@ -998,8 +996,7 @@ def NotebookView(
                     allowed_extensions=["py"], file_name=filename
                 )
             except ValueError:
-                dl_dir = os.path.join(os.path.expanduser("~"), "Downloads")
-                os.makedirs(dl_dir, exist_ok=True)
+                dl_dir = await downloads_directory(page)
                 path = os.path.join(dl_dir, filename)
         if path:
             try:
@@ -1143,10 +1140,7 @@ def NotebookView(
         filename = f"{session_name}_{tab_name}.{ext}"
         c_list = [c.to_dict() for c in _active_cells()]
         if page.platform.is_mobile():
-            dl_dir = "/storage/emulated/0/Download"
-            if not os.path.exists(dl_dir):
-                dl_dir = os.path.join(os.path.expanduser("~"), "Downloads")
-            os.makedirs(dl_dir, exist_ok=True)
+            dl_dir = await downloads_directory(page)
             path = os.path.join(dl_dir, filename)
         else:
             try:
@@ -1155,8 +1149,7 @@ def NotebookView(
                     file_name=filename,
                 )
             except ValueError:
-                dl_dir = os.path.join(os.path.expanduser("~"), "Downloads")
-                os.makedirs(dl_dir, exist_ok=True)
+                dl_dir = await downloads_directory(page)
                 path = os.path.join(dl_dir, filename)
         if path:
             await _write_export(path, fmt, c_list)
@@ -1204,7 +1197,7 @@ def NotebookView(
                         ),
                         # Banner inside the export dialog — the owner asked
                         # for a banner here. Pooled: one build, reused.
-                        pooled_banner_ad("notebook-export-1", page),
+                        pooled_native_ad("notebook-export-1", size="medium", page=page),
                     ],
                     spacing=tokens.SPACE_XS,
                     tight=True,
@@ -1534,6 +1527,7 @@ def NotebookView(
         )
     active_cells = active_tab["cells"] if active_tab else []
     cell_controls = []
+    cell_ad_ordinal = 0
     for i, cell in enumerate(active_cells):
         cell_controls.append(
             NotebookCell(
@@ -1561,9 +1555,15 @@ def NotebookView(
             )
         )
         if (i + 1) % 2 == 0:
-            # Sherlock's results pattern: one pooled banner per ordinal, so
-            # re-renders never rebuild a live ad.
-            cell_controls.append(pooled_banner_ad(f"notebook-cell-{i}", page))
+            # One pooled native ad per ordinal, alternating medium/small so
+            # consecutive ads vary without rebuilding live ads on re-render.
+            ad_size = "medium" if cell_ad_ordinal % 2 == 0 else "small"
+            cell_ad_ordinal += 1
+            cell_controls.append(
+                pooled_native_ad(
+                    f"notebook-cell-{i}", size=ad_size, page=page
+                )
+            )
 
     # ── Notebook tab bar (mirrors the terminal panel's tab pattern) ─────────
     def _tab_button(tab):
@@ -1713,7 +1713,7 @@ def NotebookView(
                 ),
             ),
             _document_container(),
-            *([pooled_banner_ad("notebook-bottom-1", page)] if show_bottom_banner else []),
+            *([pooled_native_ad("notebook-bottom-1", size="medium", page=page)] if show_bottom_banner else []),
             ft.Container(height=tokens.SPACE_XXXL * 3),
             focus_sink,
         ],

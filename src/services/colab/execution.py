@@ -1,5 +1,6 @@
 import asyncio
 import datetime
+import json
 import logging
 import time
 from collections.abc import Callable
@@ -7,6 +8,44 @@ from collections.abc import Callable
 from services.colab.cli_state import history_logger
 
 logger = logging.getLogger("colab_execution")
+
+
+def _parse_propagation_response(resp) -> dict:
+    """Extract the JSON payload from a credentials-propagation response.
+
+    Bodies can be ``<prefix>\n{json}``, HTML, plain text, or empty; none of
+    those should raise inside the websocket hook and strand the kernel.
+    """
+    text = getattr(resp, "text", "") or ""
+    for candidate in (text, text.split("\n", 1)[-1], text.rsplit("\n", 1)[-1]):
+        candidate = candidate.strip()
+        if not candidate:
+            continue
+        try:
+            data = json.loads(candidate)
+        except ValueError:
+            continue
+        if isinstance(data, dict):
+            return data
+    return {}
+
+
+def _drive_propagation_failure_message(status: int | None, data: dict) -> str:
+    """Actionable text for a failed Drive credential propagation."""
+    headline = "Drive credentials could not be propagated"
+    if status is not None and status != 200:
+        headline += f" (HTTP {status})"
+    lines = [headline + "."]
+    detail = data.get("error") or data.get("message")
+    if isinstance(detail, str) and detail.strip():
+        lines.append(f"Server said: {detail.strip()[:300]}")
+    lines.append(
+        "If the browser showed an account chooser, re-run the command and "
+        "select the Google account you are signed in with. Approving Drive "
+        "access as a different account makes propagation fail even though "
+        "consent succeeded."
+    )
+    return "\n".join(lines)
 
 
 def _join_text(value) -> str:
@@ -87,8 +126,7 @@ def _stream_interactive(
 
     ``jupyter_kernel_client``'s ``execute_interactive`` waits on an event a
     closed websocket does not set (and busy-polls once its deadline passes), so
-    a dropped socket could stall the caller. This is colab_cli 0.8.0's streaming
-    pattern plus the stdin channel.
+    a dropped socket could stall the caller. This is colab_cli's streaming pattern plus the stdin channel.
 
     ``timeout`` is an idle limit: how long to wait for the next output or
     stdin request. ``None`` or ``0`` means no limit (cells and scripts run
@@ -374,8 +412,6 @@ async def exec_code_impl(
                 on_output(_to_cell_output(out))
 
         if intercept_oauth:
-            import json
-
             from colab_cli.auth import get_credentials
             from colab_cli.utils import get_status_code
 
@@ -404,17 +440,12 @@ async def exec_code_impl(
 
                 def _post(dryrun: str):
                     # Refresh the propagation token, then POST. Returns
-                    # (status_code, parsed_json_body).
+                    # (status_code, parsed_json_body, raw_text).
                     params = dict(base_params, dryrun=dryrun)
                     resp = creds.request("GET", url, params=params)
                     token = None
                     if get_status_code(resp) == 200:
-                        try:
-                            token = json.loads(resp.text.split("\n", 1)[-1]).get(
-                                "token"
-                            )
-                        except Exception:
-                            token = None
+                        token = _parse_propagation_response(resp).get("token")
                     headers = {"x-goog-colab-token": token}
                     resp = creds.request(
                         "POST",
@@ -423,11 +454,11 @@ async def exec_code_impl(
                         headers=headers,
                         files={"file_id": (None, "empty.ipynb")},
                     )
-                    try:
-                        data = json.loads(resp.text.split("\n", 1)[-1])
-                    except Exception:
-                        data = {}
-                    return get_status_code(resp), data
+                    return (
+                        get_status_code(resp),
+                        _parse_propagation_response(resp),
+                        getattr(resp, "text", "") or "",
+                    )
 
                 def _send_reply():
                     reply = wsclient.session.msg(
@@ -443,34 +474,51 @@ async def exec_code_impl(
                         reply["parent_header"] = deserialize_msg["header"]
                     wsclient.stdin_channel.send(reply)
 
+                def _report_failure(status, data, body):
+                    message = _drive_propagation_failure_message(status, data)
+                    if on_output:
+                        on_output(message)
+                    history_logger().log_event(
+                        session_name,
+                        "drive_auth_failed",
+                        {"status": status, "body": (body or "")[:2000]},
+                    )
+
                 # 1) Dry-run check: are credentials already authorized for this VM?
-                _status, data = _post("true")
+                status, data, body = _post("true")
                 if not data.get("success"):
                     uri = data.get("unauthorized_redirect_uri")
-                    if active_stdin_hook and uri:
-                        if on_output:
-                            on_output(
-                                "Google Drive authorization required — opening sign-in dialog."
+                    if uri:
+                        if active_stdin_hook:
+                            if on_output:
+                                on_output(
+                                    "Google Drive authorization required — opening sign-in dialog."
+                                )
+                            prompt_text = (
+                                "Google Drive Authorization Required\n\n"
+                                "Click 'Open Link in Browser' below and grant access to your Google Drive.\n\n"
+                                "After granting access, return here and tap 'Confirm & Continue'.\n\n"
+                                + uri
                             )
-                        prompt_text = (
-                            "Google Drive Authorization Required\n\n"
-                            "Click 'Open Link in Browser' below and grant access to your Google Drive.\n\n"
-                            "After granting access, return here and tap 'Confirm & Continue'.\n\n"
-                            + uri
-                        )
-                        try:
-                            active_stdin_hook(prompt_text)
-                        except TypeError:
-                            active_stdin_hook(prompt_text)
-                    elif on_output:
-                        on_output(f"ERROR: Drive authorization required. Visit: {uri}")
+                            try:
+                                active_stdin_hook(prompt_text)
+                            except TypeError:
+                                active_stdin_hook(prompt_text)
+                        elif on_output:
+                            on_output(
+                                f"ERROR: Drive authorization required. Visit: {uri}"
+                            )
+                    else:
+                        # Not an auth challenge: approving again cannot fix it.
+                        _report_failure(status, data, body)
+                        _send_reply()
+                        return True
 
                 # 2) Propagate credentials to the VM (dryrun=false). Retry briefly
                 #    to absorb Google's backend sync delay right after the user
-                #    grants access. This is the step the old code skipped — it
-                #    only re-ran the dry-run check, so the mount hung.
+                #    grants access.
                 for attempt in range(6):
-                    status, data = _post("false")
+                    status, data, body = _post("false")
                     if status == 200:
                         if on_output:
                             on_output(
@@ -481,10 +529,7 @@ async def exec_code_impl(
                     if attempt < 5:
                         time.sleep(2.0)
 
-                if on_output:
-                    on_output(
-                        "Could not propagate Drive credentials. Check the authorization and retry."
-                    )
+                _report_failure(status, data, body)
                 # Reply anyway so the kernel resumes and reports the real mount
                 # error instead of hanging until the execution timeout.
                 _send_reply()

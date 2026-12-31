@@ -82,16 +82,15 @@ def test_workflow_defaults_in_sync():
 
 
 # Flet framework pins (F4): the UI framework + terminal extension move in
-# lockstep; a partial bump (core without terminal, or vice versa) breaks the
-# terminal panel (flet-terminal 0.3.9 floors flet>=1.0.1). Fails loudly on the
+# lockstep; flet-terminal 0.5.x requires Flet >=1.2.0. Fails loudly on the
 # next bump instead of silently drifting.
 FLET_PINS = {
-    "flet": "1.1.4",
-    "flet-ads": "1.1.4",
-    "flet-cli": "1.1.4",
-    "flet-desktop": "1.1.4",
-    "flet-notifications": "1.1.4",
-    "flet-terminal": "0.4.2",
+    "flet": "1.2.3",
+    "flet-ads": "1.2.3",
+    "flet-cli": "1.2.3",
+    "flet-desktop": "1.2.3",
+    "flet-notifications": "1.2.3",
+    "flet-terminal": "0.5.2",
 }
 
 

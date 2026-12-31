@@ -8,8 +8,8 @@ import posixpath
 
 import flet as ft
 
-from components.banner_ad import pooled_banner_ad
 from components.file_item import build_file_item
+from components.native_ad import pooled_native_ad
 from components.shortcuts_help import open_shortcuts_help
 from core import tokens
 from core.markdown_safe import safe_markdown
@@ -596,7 +596,7 @@ def FilesScreen(session_name: str) -> ft.Control:
                 bgcolor=ft.Colors.TRANSPARENT,
             ),
             ft.Divider(height=1, thickness=1),
-            pooled_banner_ad("files-1", page),
+            pooled_native_ad("files-1", size="medium", page=page),
             ft.Container(content=body, expand=True, padding=0),
         ],
         spacing=0,

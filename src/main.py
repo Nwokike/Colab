@@ -249,6 +249,11 @@ class AppController:
         page.connectivity = connectivity
         state.connectivity = connectivity
 
+        storage_paths = ft.StoragePaths()
+        if storage_paths not in page.services:
+            page.services.append(storage_paths)
+        page.storage_paths = storage_paths
+
         def _on_connectivity_change(e):
             try:
                 types = getattr(e, "connectivity", None)
@@ -694,6 +699,17 @@ class AppController:
             else:
                 state.logtostderr = True
 
+            saved_public_api = await self.storage.get(
+                constants.STORAGE_USE_PUBLIC_API
+            )
+            state.use_public_api = saved_public_api == "true"
+            try:
+                from services.colab.cli_state import set_use_public_api
+
+                set_use_public_api(state.use_public_api)
+            except Exception:
+                logger.debug("Public API preference apply skipped", exc_info=True)
+
             # Restore the onboarding flag HERE, before any network call: the
             # shell renders as soon as app_ready flips, and a boot path that
             # leaves onboarding_done at its False default paints a flash of
@@ -1035,7 +1051,7 @@ class AppController:
 
         page.on_app_lifecycle_state_change = _on_lifecycle_change
 
-        # Android system BACK: Flet 1.1.4's View.can_pop/on_confirm_pop
+        # Android system BACK: Flet 1.x View.can_pop/on_confirm_pop
         # (AnimePahe's pattern). The root blocks the blind pop, resolves what
         # Back means, and lets Android finish only at the dashboard root.
         #

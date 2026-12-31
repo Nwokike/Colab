@@ -147,6 +147,7 @@ async def new_session_impl(
         )
         from colab_cli.state import SessionState
         from colab_cli.utils import get_status_code
+        from requests.exceptions import ReadTimeout
 
         st = _cli_state(auth_method)
 
@@ -183,6 +184,13 @@ async def new_session_impl(
                 "limit for the requested runtime. Run `colab stop` to free up a "
                 "session, wait and retry, or try a different accelerator."
             )
+        except ReadTimeout:
+            hardware = "CPU" if accelerator == Accelerator.NONE else accelerator.value
+            raise RuntimeError(
+                f"Allocation request for {hardware} timed out. Check your "
+                "sessions to see whether it succeeded, or retry with a longer "
+                "COLAB_CLI_REQUEST_TIMEOUT."
+            )
         except ColabRequestError as e:
             status_code = get_status_code(e)
             if status_code == 400 and accelerator != Accelerator.NONE:
@@ -197,6 +205,20 @@ async def new_session_impl(
                 raise ValueError(
                     "High-RAM is not available on your free account — retry as "
                     "Standard RAM. High-RAM needs Colab Pro/Pro+."
+                )
+            if status_code in (502, 503, 504):
+                hardware = (
+                    "CPU" if accelerator == Accelerator.NONE else accelerator.value
+                )
+                shape_hint = " or turn off High-RAM" if high_mem else ""
+                raise ValueError(
+                    f"Colab returned HTTP {status_code} while allocating "
+                    f"{hardware}. If this is a newly entitled or first-time "
+                    "Colab account, open https://colab.research.google.com/ "
+                    "once to accept the Colab Terms of Service. Otherwise "
+                    "capacity may be temporarily unavailable — wait and retry, "
+                    f"try another accelerator{shape_hint}, or check active "
+                    "sessions."
                 )
             raise
 

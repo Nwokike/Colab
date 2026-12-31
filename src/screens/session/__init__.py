@@ -89,11 +89,10 @@ def SessionScreen(session_name: str, mode: str, on_back) -> ft.Control:
         ft.use_effect(_show_ended_modal, [runtime_status, ended_modal_shown])
 
     # ── Keyboard shortcut context ────────────────────────────────────────────
-    # While the Terminal tab is active the page-level handler must ignore ALL
-    # keys: terminal combos are owned by flet_terminal's Dart interceptor
-    # (zero PTY leakage) and any global binding (e.g. Ctrl+1..5) would leak
-    # its control bytes into the shell. The refs are refreshed every render
-    # so the once-registered provider always reads current values.
+    # While the Terminal tab is active the page-level handler ignores ALL keys
+    # so global bindings (e.g. Ctrl+1..5) never fire on top of terminal input.
+    # The refs are refreshed every render so the once-registered provider
+    # always reads current values.
     session_kb_ref = ft.use_ref(lambda: {"tab": 0, "nb_bindings": []})
     session_kb_ref.current["tab"] = active_tab
 
@@ -278,16 +277,12 @@ def SessionScreen(session_name: str, mode: str, on_back) -> ft.Control:
             # Terminal settings (FAB inherits the flet_terminal settings menu)
             term_settings={
                 "theme": ts.theme,
-                "blink": ts.blink,
-                "search": ts.search,
                 "zoom": ts.zoom,
             },
             on_term_theme=lambda name: _call(term_actions, "theme", name),
             on_term_zoom_in=lambda e=None: _call(term_actions, "zoom_in"),
             on_term_zoom_out=lambda e=None: _call(term_actions, "zoom_out"),
             on_term_zoom_reset=lambda e=None: _call(term_actions, "zoom_reset"),
-            on_term_toggle_blink=lambda e=None: _call(term_actions, "toggle_blink"),
-            on_term_toggle_search=lambda e=None: _call(term_actions, "toggle_search"),
             # AI. Each panel registers its own handler, and each is always
             # offered: a menu entry that only opens a "turn it on" notice is
             # worse than no entry.
@@ -329,8 +324,8 @@ def SessionScreen(session_name: str, mode: str, on_back) -> ft.Control:
 
     def _focus_terminal_tab():
         # Desktop only: returning to the Terminal tab restores keyboard focus
-        # so Dart-intercepted shortcuts keep working without re-clicking the
-        # canvas. Mobile skips this — requestFocus pops the soft keyboard.
+        # without re-clicking the canvas. Mobile skips this — requestFocus pops
+        # the soft keyboard.
         if active_tab != 1:
             return
         try:
@@ -342,7 +337,7 @@ def SessionScreen(session_name: str, mode: str, on_back) -> ft.Control:
         entry = next((t for t in ts.terminals if t.id == ts.active_id), None)
         if entry is not None and entry.mt is not None:
             try:
-                entry.mt.focus()
+                page.run_task(entry.mt.focus)
             except RuntimeError:
                 pass
         return

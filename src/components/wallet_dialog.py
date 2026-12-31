@@ -228,6 +228,21 @@ def show_wallet_dialog(page: ft.Page, state, services) -> None:
         except Exception:
             pass
 
+    def _reset_watch(message: str):
+        """Hand the button back when no reward was earned."""
+        state.ad_cooldown_end = 0.0
+        watch_btn.disabled = False
+        watch_btn.content = _watch_content(topup_label)
+        cooldown_label.value = message
+        try:
+            watch_btn.update()
+            cooldown_label.update()
+        except Exception:
+            pass
+
+    async def _on_watch_failure():
+        _reset_watch("Ad not completed — credits not added.")
+
     async def _on_watch(e):
         if state.is_premium:
             return
@@ -251,18 +266,13 @@ def show_wallet_dialog(page: ft.Page, state, services) -> None:
         ad_service = getattr(state, "ad_service", None) or getattr(
             services, "ad_service", None
         ) or AdService(page)
-        ok = await ad_service.show_rewarded_interstitial(_on_watch_success)
+        ok = await ad_service.show_rewarded_ad(
+            _on_watch_success, on_failure=_on_watch_failure
+        )
         if not ok:
             # Nothing was shown, so nothing was earned and nothing should
             # be locked out: hand the button straight back.
-            state.ad_cooldown_end = 0.0
-            watch_btn.disabled = False
-            cooldown_label.value = "Ads are not available right now."
-            try:
-                watch_btn.update()
-                cooldown_label.update()
-            except Exception:
-                pass
+            _reset_watch("Ads are not available right now.")
 
     watch_btn.on_click = lambda e: page.run_task(_on_watch, e)
 

@@ -141,8 +141,17 @@ def build_page_3(
     is_loading_auth: bool,
     on_start_auth,
     on_submit_code,
+    webauth_available: bool = False,
 ) -> ft.Column:
     """Slide 3: Google Sign-In with status badge and browser guidance."""
+    browser_note = (
+        "💡 A browser window will open. Approve access and return here — "
+        "you'll be signed in automatically."
+        if webauth_available and not show_verify
+        else "💡 IMPORTANT: A browser will open over the app. After copying "
+        "the code, press the 'X' button at the top left to close the browser "
+        "and return here."
+    )
     return ft.Column(
         controls=[
             ft.Container(height=tokens.SPACE_LG),
@@ -194,7 +203,7 @@ def build_page_3(
             # Critical in-app browser guidance note
             ft.Container(
                 content=ft.Text(
-                    "💡 IMPORTANT: A browser will open over the app. After copying the code, press the 'X' button at the top left to close the browser and return here.",
+                    browser_note,
                     size=tokens.FONT_XS,
                     color=AppColors.WARNING,
                     text_align=ft.TextAlign.CENTER,

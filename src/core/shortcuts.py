@@ -5,8 +5,8 @@ it via ``HardwareKeyboard.instance.addHandler``), so it fires with accurate
 shift/ctrl/alt/meta flags no matter which control holds focus — including
 TextFields and the xterm terminal. The handler cannot consume events, so
 while the Terminal subview is active the session provider returns
-``SUPPRESS`` and the flet_terminal Dart-side interceptor owns those keys
-(combos it consumes never reach the PTY).
+``SUPPRESS``; terminal actions live in the FAB menu and extra-keys bar
+(flet-terminal 0.5 is a pure xterm.dart wrapper with no key interceptor).
 """
 
 from __future__ import annotations
@@ -25,13 +25,15 @@ SUPPRESS = object()
 _KEY_ALIASES = {"return": "enter", "esc": "escape"}
 
 
-def normalize_key(key: str) -> str:
+def normalize_key(key: str | ft.KeyboardKey) -> str:
     """Normalize a key label for matching.
 
     Flutter's ``keyLabel`` varies by platform ("Enter" vs "Return",
     "Arrow Up" vs "ArrowUp"); lowercase + de-space + alias both sides.
+    Accepts ``ft.KeyboardKey`` members as well as their string labels.
     """
-    k = key.replace(" ", "").lower()
+    raw = str(getattr(key, "value", key) or "")
+    k = raw.replace(" ", "").lower()
     return _KEY_ALIASES.get(k, k)
 
 
@@ -39,7 +41,7 @@ def normalize_key(key: str) -> str:
 class Binding:
     """One key combination. ``ctrl`` matches Control OR Meta (Cmd on macOS)."""
 
-    key: str
+    key: str | ft.KeyboardKey
     ctrl: bool = False
     shift: bool = False
     alt: bool = False
@@ -136,15 +138,14 @@ SHORTCUT_DOCS: dict[str, tuple[str, list[tuple[str, str]]]] = {
     "terminal": (
         "Terminal",
         [
-            ("Ctrl+Shift+T", "New terminal"),
-            ("Ctrl+Shift+W", "Close terminal"),
-            ("Ctrl+Shift+1 .. 9", "Switch to terminal 1 .. 9"),
-            ("Ctrl+PageUp / PageDown", "Previous / next terminal"),
-            ("Ctrl+Shift+F", "Toggle search"),
-            ("Ctrl+Shift+L", "Clear terminal"),
-            ("Ctrl+Shift+C / V", "Copy selection / paste"),
-            ("Ctrl+Shift+= / - / 0", "Zoom in / out / reset"),
-            ("F1", "Show this shortcuts help"),
+            (
+                "FAB menu",
+                "New terminal, copy/paste, copy full output, clear, themes, zoom",
+            ),
+            (
+                "Extra keys bar",
+                "Sticky CTRL / ALT plus ESC, TAB, arrows and shell symbols",
+            ),
         ],
     ),
     "files": (

@@ -205,3 +205,13 @@ def test_cleanup_on_remount_prevents_handler_nesting():
 
 async def handler_run(handler, event):
     await handler(event)
+
+
+def test_binding_accepts_keyboard_key_enum():
+    import flet as ft
+
+    assert Binding(ft.KeyboardKey.F1).matches(_event("F1"))
+    assert Binding(ft.KeyboardKey.ENTER, shift=True).matches(
+        _event("Enter", shift=True)
+    )
+    assert Binding(ft.KeyboardKey.ESCAPE).matches(_event("Escape"))

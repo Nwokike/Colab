@@ -6,7 +6,7 @@ import logging
 
 import flet as ft
 
-from components.banner_ad import pooled_banner_ad
+from components.native_ad import pooled_native_ad
 from components.session_card import build_session_card
 from core import constants, tokens
 from core.styles import section_header
@@ -109,7 +109,7 @@ def SessionSelectorTab(mode: str) -> ft.Control:
     return ft.Column(
         controls=[
             new_session_btn,
-            pooled_banner_ad("sessions-1", page),
+            pooled_native_ad("sessions-1", size="medium", page=page),
             section_header(constants.LBL_ACTIVE_SESSIONS.upper()),
             ft.Column(controls=controls, spacing=0),
         ],

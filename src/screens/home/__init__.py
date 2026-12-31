@@ -4,8 +4,8 @@ import logging
 
 import flet as ft
 
-from components.banner_ad import pooled_banner_ad
 from components.brand_header import build_brand_header
+from components.native_ad import pooled_native_ad
 from components.new_session_sheet import show_new_session_sheet
 from components.session_card import build_session_card
 from core import constants, tokens
@@ -348,9 +348,9 @@ def HomeScreen() -> ft.Control:
                     tokens.SPACE_LG, 0, tokens.SPACE_LG, tokens.SPACE_LG
                 ),
             ),
-            pooled_banner_ad("home-1", page),
+            pooled_native_ad("home-1", size="medium", page=page),
             features_section,
-            pooled_banner_ad("home-2", page),
+            pooled_native_ad("home-2", size="small", page=page),
             how_it_works,
             ft.Container(height=tokens.ICON_XXXL),
         ],

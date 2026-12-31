@@ -23,9 +23,9 @@ def build_preferences_section(page: ft.Page, state, services) -> ft.Control:
         # theme swap leaves stale light/dark glass on every banner until the
         # app restarts. Sherlock's app_header does exactly this on theme swap.
         try:
-            from components.banner_ad import clear_banner_pool
+            from components.native_ad import clear_native_ad_pool
 
-            clear_banner_pool()
+            clear_native_ad_pool()
         except Exception:
             pass
         if services and services.storage:

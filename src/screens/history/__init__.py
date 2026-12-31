@@ -5,9 +5,10 @@ import os
 
 import flet as ft
 
-from components.banner_ad import pooled_banner_ad
 from components.brand_header import build_brand_header
+from components.native_ad import pooled_native_ad
 from core import tokens
+from core.downloads import downloads_directory
 from core.notifications import show_notification
 from core.styles import glass_card, section_header
 from state import AppStateCtx, ServiceCtx
@@ -82,10 +83,7 @@ def HistoryScreen() -> ft.Control:
 
         async def _do_export():
             try:
-                dl_dir = "/storage/emulated/0/Download"
-                if not os.path.exists(dl_dir):
-                    dl_dir = os.path.join(os.path.expanduser("~"), "Downloads")
-                os.makedirs(dl_dir, exist_ok=True)
+                dl_dir = await downloads_directory(page)
                 fname = f"{selected_session}.{fmt}"
                 path = os.path.join(dl_dir, fname)
 
@@ -98,7 +96,7 @@ def HistoryScreen() -> ft.Control:
                 _snack(page, f"❌ Export failed: {ex}", is_error=True)
 
         if services.ad_service:
-            await services.ad_service.show_rewarded_interstitial(on_close=_do_export)
+            await services.ad_service.show_interstitial(on_close=_do_export)
         else:
             await _do_export()
 
@@ -230,7 +228,7 @@ def HistoryScreen() -> ft.Control:
             # Banner at the TOP of the content (files/selector pattern) — the
             # owner flagged a banner parked at the very bottom as an
             # afterthought, and there must be exactly one on this screen.
-            pooled_banner_ad("history-1", page),
+            pooled_native_ad("history-1", size="medium", page=page),
             ft.Container(
                 content=ft.Column(
                     controls=[

@@ -10,7 +10,7 @@
   <a href="https://play.google.com/store/apps/details?id=ng.kiri.collabshell"><img src="https://img.shields.io/badge/Google_Play-Android-3DDC84?style=for-the-badge&logo=google-play&logoColor=white" alt="Google Play Store" /></a>
   <a href="https://github.com/Nwokike/Colab/releases/latest"><img src="https://img.shields.io/badge/Download_Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows" /></a>
   <a href="https://github.com/Nwokike/Colab/releases/latest"><img src="https://img.shields.io/badge/Download_Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black" alt="Linux" /></a>
-  <img src="https://img.shields.io/badge/Built_with-Flet_1.1.4-00B0FF?style=for-the-badge&logo=flutter&logoColor=white" alt="Flet" />
+  <img src="https://img.shields.io/badge/Built_with-Flet_1.2.3-00B0FF?style=for-the-badge&logo=flutter&logoColor=white" alt="Flet" />
   <img src="https://img.shields.io/badge/Python-3.14-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python" />
 </p>
 
@@ -26,6 +26,14 @@
 | 🐧 **Linux (Debian/Ubuntu)** | [![Linux DEB](https://img.shields.io/badge/Download_Linux_DEB-FCC624?style=flat-square&logo=linux&logoColor=black)](https://github.com/Nwokike/Colab/releases/latest/download/ColabShell_amd64.deb) | Desktop package tailored for Ubuntu, Debian, Linux Mint & Pop!_OS |
 | 🎩 **Linux (Fedora/RHEL)** | [![Linux RPM](https://img.shields.io/badge/Download_Linux_RPM-E91E63?style=flat-square&logo=redhat&logoColor=white)](https://github.com/Nwokike/Colab/releases/latest/download/ColabShell_x86_64.rpm) | Desktop package tailored for Fedora, openSUSE, RHEL & CentOS |
 | 📦 **Linux (Universal Portable)** | [![Linux TAR.GZ](https://img.shields.io/badge/Download_Linux_TAR.GZ-9C27B0?style=flat-square&logo=linux&logoColor=white)](https://github.com/Nwokike/Colab/releases/latest/download/ColabShell_linux_x86_64.tar.gz) | Universal standalone portable archive for Arch, Alpine, Steam Deck & all distros |
+
+---
+
+## Platform Notes
+
+- **Linux desktop:** Flet 1.2's full desktop client needs `libwebkit2gtk-4.1-0` (Ubuntu 22.04+/Debian 12+). Building locally also needs the Flutter Linux toolchain (clang, cmake, ninja, GTK 3 and GStreamer dev packages).
+- **Windows:** the installer is built with Inno Setup. When the repository secrets `WINDOWS_CERTIFICATE_BASE64` and `WINDOWS_CERTIFICATE_PASSWORD` are configured, CI Authenticode-signs both the app executable and the installer with SHA-256 and a timestamped signature to avoid SmartScreen warnings.
+- **Android builds:** Flet 1.2 requires JDK 21 for `flet build apk` / `aab`; CI installs Temurin 21.
 
 ---
 
@@ -58,8 +66,8 @@
 
 ## Features
 
-- **Desktop Keyboard Shortcuts (F1 for the cheat sheet)** — Jupyter-standard notebook shortcuts (Shift+Enter run & advance, Ctrl+Enter run in place, Alt+Enter run & insert, Ctrl+S export `.ipynb`), leak-free terminal combos intercepted before the PTY (Ctrl+Shift+T/W/F/L/C/V, Ctrl+Shift+1..9, zoom), and Files shortcuts (F5 refresh, Alt+Up parent, Ctrl+A select all).
-- **React-Like Declarative UI (Flet 1.1.4)** — The entire app is built on Flet's new functional component model (`@ft.component`, `@ft.observable`, `use_state`, `use_effect`): state mutations trigger surgical re-renders instead of full-page repaints.
+- **Desktop Keyboard Shortcuts (F1 for the cheat sheet)** — Jupyter-standard notebook shortcuts (Shift+Enter run & advance, Ctrl+Enter run in place, Alt+Enter run & insert, Ctrl+S export `.ipynb`), terminal actions from the FAB menu and extra-keys bar, and Files shortcuts (F5 refresh, Alt+Up parent, Ctrl+A select all).
+- **React-Like Declarative UI (Flet 1.2.3)** — The entire app is built on Flet's new functional component model (`@ft.component`, `@ft.observable`, `use_state`, `use_effect`): state mutations trigger surgical re-renders instead of full-page repaints.
 - **Colab Shell-Branded Design System** — Adaptive light and dark themes styled to the Google Colab branding palette; terminal, cards, and glass surfaces all follow the active mode automatically.
 - **Interactive TTY Terminal Emulation** — Dedicated PTY terminal engine connecting directly to Colab WebSocket endpoints (`/api/terminals`), with inline theme cycling, one-tap reconnect, and zoom.
 - **App-Storage State & Keyring Sign-In** — Session state, history and logs live in the app's storage directory, the OAuth token uses the same keyring entry as the Colab CLI on desktop when an OS keyring is available (a private file store on Android or headless Linux), and activity logs redact credentials.
@@ -87,7 +95,7 @@ An AI agent built into the app that **acts, not just explains**:
 
 | Layer | Technology | Purpose |
 | :--- | :--- | :--- |
-| **Frontend** | Flet 1.1.4 (declarative components) | Cross-platform React-like UI with observable state models and surgical re-renders |
+| **Frontend** | Flet 1.2.3 (declarative components) | Cross-platform React-like UI with observable state models and surgical re-renders |
 | **Client Service** | `google-colab-cli` SDK | Wrapper for Colab session management and code execution |
 | **Local Database** | Flat JSON Storage (`storage.json`) | Key-value store for app settings and theme state; OAuth tokens live in the OS keyring (a private file store on Android) |
 | **Auth Provider** | Google OAuth2 | Secure user authentication to manage personal Google Cloud instances |
