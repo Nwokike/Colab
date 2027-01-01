@@ -1,9 +1,9 @@
 {
-  "build_number": 15,
-  "version": "2.3.0",
+  "build_number": 16,
+  "version": "2.4.0",
   "type": "update",
-  "title": "ColabShell 2.3.0",
-  "release_notes": "- Flet 1.1.4 and Google Colab CLI 0.8.0 across the app\n- Sign-in tokens move to the OS keyring on desktop (a private\n  file-backed keyring on Android or headless Linux), shared with the\n  CLI; an existing CLI sign-in is reused\n- Batch runs stop after a period without output instead of a\n  wall-clock deadline; the assistant default timeout accepts 0 for\n  no limit, and notebook/script tabs run until Stop\n- Figures fit the output box, start at the top, and open in a\n  pan/zoom viewer with a Download button\n- pandas and other rich outputs show their readable text, not HTML\n- Android system Back follows the screen: it closes a dialog, returns\n  home from a session, history or a non-Home tab, minimizes the\n  assistant, and exits from Home instead of blanking the app\n- Assistant: a failed model no longer leaves pending tool calls and\n  kills the turn; charts render inline in the chat\n- Settings: a compute-unit link on the account card\n- Security: keyring storage, owner-only CLI state files, redacted logs",
+  "title": "Happy New Year! Colab Shell 2.4.0",
+  "release_notes": "Happy New Year! Thank you for using Colab Shell — wishing you a bright year ahead.\n\n• Flet 1.2.3 and Google Colab CLI 0.8.1 across the app\n• Native ads replace banners: themed Medium and Small cards with a brand-orange button and no glass wrappers; Settings has three slots, while Assistant chat and Notebook interleave alternating ads; premium and desktop stay ad-free\n• Rewarded ads: wallet credits are granted only after the ad reward event; downloads and export use the interstitial gate and still run when no ad is available\n• Desktop sign-in opens the browser and completes automatically via loopback WebAuth; Android keeps the paste-code flow\n• Auth GCP reuses the signed-in account through Colab ephemeral auth, with the gcloud copy-code flow as fallback\n• Drive mount Cancel truly cancels, and the authorization dialog closes automatically once credential propagation finishes\n• Better session allocation and Drive propagation errors from Google Colab CLI 0.8.1; CLI settings stay in app storage on Android\n• Builds: Flet 1.2 JDK 21 / Linux WebKit requirements and optional Windows Authenticode signing hooks",
   "mandatory": false,
   "github_url": "https://github.com/Nwokike/Colab/releases/latest",
   "playstore_url": "https://play.google.com/store/apps/details?id=ng.kiri.collabshell"
