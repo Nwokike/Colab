@@ -95,3 +95,8 @@ def test_app_configured_state_uses_app_storage_paths(tmp_path, monkeypatch):
     cli_state.configure_state(state)
     assert state.config_path == str(tmp_path / "sessions.json")
     assert state.client_oauth_config == str(tmp_path / "oauth_config.json")
+    # colab_cli 0.8.1's SettingsStore defaults to ~/.config/colab-cli, which
+    # is unwritable on Android. It must be pinned to app storage too.
+    assert state.settings_store.path == str(tmp_path / "settings.json")
+    # A stale settings.json from the removed Public API toggle cannot re-enable it.
+    assert state.use_public_api is False

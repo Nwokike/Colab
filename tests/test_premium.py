@@ -552,7 +552,6 @@ def test_public_api_toggle_removed():
         encoding="utf-8"
     )
     assert "set_use_public_api" not in cli_state
-    assert "settings_path" not in cli_state
     advanced = (root / "screens/settings/advanced_section.py").read_text(
         encoding="utf-8"
     )

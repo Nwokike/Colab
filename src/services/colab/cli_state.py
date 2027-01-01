@@ -44,15 +44,43 @@ def history_dir() -> str:
     return os.path.join(storage_root(), "history")
 
 
+def settings_path() -> str:
+    """CLI settings in app storage.
+
+    colab_cli 0.8.1's SettingsStore defaults to ``~/.config/colab-cli``,
+    which on Android expands to the unwritable ``/data/.config`` and breaks
+    every client/session operation. Keep it beside the other app-storage
+    CLI files.
+    """
+    return os.path.join(storage_root(), "settings.json")
+
+
 def configure_state(state, auth_method: str = "oauth2"):
     """Apply the app's paths to a ``colab_cli.common.State`` instance."""
     from colab_cli.auth import AuthProvider
+    from colab_cli.state import SettingsStore
 
     state.config_path = sessions_path()
     state.client_oauth_config = oauth_config_path()
     state.auth_provider = (
         AuthProvider.ADC if auth_method == "adc" else AuthProvider.OAUTH2
     )
+    try:
+        store = SettingsStore(settings_path())
+        if hasattr(state, "_settings_store") or "_settings_store" in dir(
+            type(state)
+        ):
+            state._settings_store = store
+        else:
+            logger.warning(
+                "colab_cli.State has no _settings_store; CLI settings will "
+                "use its default path"
+            )
+    except Exception:
+        logger.warning("Could not configure CLI settings store", exc_info=True)
+    # The public-API toggle was removed; force the legacy tunnel listing so a
+    # stale settings.json from an older build cannot switch it back on.
+    state.use_public_api = False
     return state
 
 

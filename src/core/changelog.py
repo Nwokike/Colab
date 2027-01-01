@@ -20,7 +20,7 @@ CHANGELOG: dict[str, str] = {
         "- Drive mount: Cancel really cancels, and the authorization dialog\n"
         "  closes automatically once credential propagation finishes\n"
         "- Better session allocation and Drive propagation errors from\n"
-        "  Google Colab CLI 0.8.1\n"
+        "  Google Colab CLI 0.8.1; CLI settings stay in app storage on Android\n"
         "- Builds: Flet 1.2 JDK 21 / Linux WebKit requirements, optional\n"
         "  Windows Authenticode signing hooks"
     ),
