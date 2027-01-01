@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 
 logger = logging.getLogger("colab_auth")
@@ -274,6 +275,49 @@ async def authenticate_oauth2_impl(service, code: str) -> dict:
         return {"success": False, "email": "", "error": str(e)}
 
 
+def _parse_oauth_callback(callback_url: str) -> tuple[str | None, str]:
+    """Return (code, error_message) from an OAuth callback URL."""
+    parsed = urllib.parse.urlparse(callback_url or "")
+    params = urllib.parse.parse_qs(parsed.query or parsed.fragment or "")
+    error = (params.get("error") or [""])[0]
+    if error:
+        description = (params.get("error_description") or [error])[0]
+        return None, str(description)
+    code = (params.get("code") or [""])[0]
+    return (code or None), ""
+
+
+async def _complete_oauth_callback(flow, callback_url: str, verifier) -> dict:
+    code, error = _parse_oauth_callback(callback_url)
+    if error:
+        return {"success": False, "email": "", "error": error}
+    if not code:
+        return {
+            "success": False,
+            "email": "",
+            "error": "Google did not return an authorization code.",
+        }
+    try:
+        return await asyncio.to_thread(_exchange_code, flow, code, verifier)
+    except Exception as exc:
+        return {"success": False, "email": "", "error": str(exc)}
+
+
+def _result_page_html(success: bool) -> str:
+    if success:
+        return (
+            "<!DOCTYPE html><html><body style='font-family:sans-serif;"
+            "text-align:center;padding:40px'><h2>You're signed in</h2>"
+            "<p>You can close this window and return to Colab Shell.</p>"
+            "</body></html>"
+        )
+    return (
+        "<!DOCTYPE html><html><body style='font-family:sans-serif;"
+        "text-align:center;padding:40px'><h2>Sign-in didn't finish</h2>"
+        "<p>Return to Colab Shell and try again.</p></body></html>"
+    )
+
+
 async def authenticate_webauth_impl(service, page) -> dict:
     """Desktop loopback OAuth using Flet 1.2's WebAuth service.
 
@@ -315,54 +359,200 @@ async def authenticate_webauth_impl(service, page) -> dict:
                 "error": _webauth_error_message(exc),
             }
 
-        import urllib.parse
-
-        parsed = urllib.parse.urlparse(callback or "")
-        params = urllib.parse.parse_qs(parsed.query or parsed.fragment or "")
-        error = (params.get("error") or [""])[0]
-        if error:
-            description = (params.get("error_description") or [error])[0]
-            result = {"success": False, "email": "", "error": str(description)}
-        else:
-            code = (params.get("code") or [""])[0]
-            if not code:
-                result = {
-                    "success": False,
-                    "email": "",
-                    "error": "Google did not return an authorization code.",
-                }
-            else:
-                try:
-                    result = await asyncio.to_thread(
-                        _exchange_code, flow, code, verifier
-                    )
-                except Exception as exc:
-                    result = {
-                        "success": False,
-                        "email": "",
-                        "error": str(exc),
-                    }
-
-        if result.get("success"):
-            html = (
-                "<html><body style='font-family:sans-serif;text-align:center;"
-                "padding:40px'><h2>You're signed in</h2><p>You can close this "
-                "window and return to Colab Shell.</p></body></html>"
-            )
-        else:
-            html = (
-                "<html><body style='font-family:sans-serif;text-align:center;"
-                "padding:40px'><h2>Sign-in didn't finish</h2><p>Return to "
-                "Colab Shell and try again.</p></body></html>"
-            )
+        result = await _complete_oauth_callback(flow, callback, verifier)
         try:
-            await session.finish(html=html)
+            await session.finish(html=_result_page_html(bool(result.get("success"))))
         except Exception:
             pass
         return result
     except Exception as exc:
         logger.warning("Desktop WebAuth failed: %s", exc)
         return {"success": False, "email": "", "error": _webauth_error_message(exc)}
+
+
+_MOBILE_LOOPBACK_PATH = "/oauth_callback"
+_MOBILE_LOOPBACK_TIMEOUT_SEC = 300.0
+_MOBILE_LOOPBACK_HTML = (
+    b"<!DOCTYPE html><html><head><meta charset='utf-8'><title>Sign-in</title>"
+    b"</head><body style='font-family:sans-serif;text-align:center;padding:40px'>"
+    b"<h2>Sign-in received</h2>"
+    b"<p>You can close this window and return to Colab Shell.</p>"
+    b"</body></html>"
+)
+
+
+def mobile_loopback_available(page) -> bool:
+    """True for local Android/iOS clients where a loopback listener can run."""
+    try:
+        import flet as ft
+
+        return bool(
+            page is not None
+            and not getattr(page, "web", False)
+            and page.platform
+            in (ft.PagePlatform.ANDROID, ft.PagePlatform.IOS)
+        )
+    except Exception:
+        return False
+
+
+def browser_auth_available(page) -> bool:
+    """True when automatic browser sign-in can run (desktop or mobile loopback)."""
+    return bool(desktop_webauth_available(page) or mobile_loopback_available(page))
+
+
+async def _authenticate_mobile_loopback_impl(service, page) -> dict:
+    """Android/iOS loopback OAuth using a local 127.0.0.1 listener.
+
+    The bundled colab-cli OAuth client allows loopback redirects
+    (http://127.0.0.1:<port>/oauth_callback) but not an app custom scheme, so
+    mobile uses the same loopback pattern as desktop with a stdlib listener
+    and the public UrlLauncher service.
+    """
+    from colab_cli.auth import PUBLIC_SCOPES
+    from google_auth_oauthlib.flow import InstalledAppFlow
+
+    expected_state = {"value": ""}
+    result_future = asyncio.get_running_loop().create_future()
+    port = 0
+    server = None
+
+    async def _send(writer, status: str, body: bytes, content_type: str):
+        head = (
+            f"HTTP/1.1 {status}\r\n"
+            f"Content-Type: {content_type}\r\n"
+            f"Content-Length: {len(body)}\r\n"
+            "Cache-Control: no-store\r\nConnection: close\r\n\r\n"
+        ).encode()
+        try:
+            writer.write(head + body)
+            await writer.drain()
+        except Exception:
+            pass
+
+    async def _handle(reader, writer):
+        try:
+            try:
+                request_line = await asyncio.wait_for(reader.readline(), 10)
+                while True:
+                    line = await asyncio.wait_for(reader.readline(), 10)
+                    if not line or line in (b"\r\n", b"\n"):
+                        break
+            except Exception:
+                return
+            parts = request_line.decode("latin-1", "replace").strip().split()
+            if len(parts) < 2 or parts[0].upper() != "GET":
+                await _send(
+                    writer, "400 Bad Request", b"Bad request", "text/plain"
+                )
+                return
+            parsed = urllib.parse.urlparse(parts[1])
+            if parsed.path != _MOBILE_LOOPBACK_PATH:
+                await _send(writer, "404 Not Found", b"Not Found", "text/plain")
+                return
+            query = urllib.parse.parse_qs(parsed.query or parsed.fragment or "")
+            state = (query.get("state") or [""])[0]
+            expected = expected_state["value"]
+            if not expected or state != expected:
+                await _send(
+                    writer, "400 Bad Request", b"Invalid state", "text/plain"
+                )
+                return
+            callback_url = f"http://127.0.0.1:{port}{parsed.path}"
+            if parsed.query:
+                callback_url += f"?{parsed.query}"
+            if parsed.fragment:
+                callback_url += f"#{parsed.fragment}"
+            if not result_future.done():
+                result_future.set_result(callback_url)
+            await _send(
+                writer,
+                "200 OK",
+                _MOBILE_LOOPBACK_HTML,
+                "text/html; charset=utf-8",
+            )
+        finally:
+            try:
+                writer.close()
+            except Exception:
+                pass
+
+    try:
+        import flet as ft
+
+        server = await asyncio.start_server(_handle, "127.0.0.1", 0)
+        sockets = server.sockets or []
+        if not sockets:
+            raise RuntimeError("Could not start local sign-in listener.")
+        port = int(sockets[0].getsockname()[1])
+        redirect_url = f"http://127.0.0.1:{port}{_MOBILE_LOOPBACK_PATH}"
+
+        flow = InstalledAppFlow.from_client_config(_client_config(), PUBLIC_SCOPES)
+        flow.redirect_uri = redirect_url
+        auth_url, state = await asyncio.to_thread(
+            lambda: flow.authorization_url(
+                prompt="consent",
+                access_type="offline",
+                include_granted_scopes="true",
+            )
+        )
+        verifier = getattr(flow, "code_verifier", None)
+        expected_state["value"] = state
+
+        try:
+            launched = await ft.UrlLauncher().launch_url(auth_url)
+        except Exception as exc:
+            logger.warning("Mobile loopback browser launch failed: %s", exc)
+            return {
+                "success": False,
+                "email": "",
+                "error": "Could not open a browser for sign-in.",
+            }
+        if launched is False:
+            return {
+                "success": False,
+                "email": "",
+                "error": "Could not open a browser for sign-in.",
+            }
+
+        try:
+            callback_url = await asyncio.wait_for(
+                result_future, _MOBILE_LOOPBACK_TIMEOUT_SEC
+            )
+        except TimeoutError:
+            return {
+                "success": False,
+                "email": "",
+                "error": "Sign-in timed out. Try again.",
+            }
+        return await _complete_oauth_callback(flow, callback_url, verifier)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.warning("Mobile loopback sign-in failed: %s", exc)
+        return {"success": False, "email": "", "error": _webauth_error_message(exc)}
+    finally:
+        if not result_future.done():
+            result_future.cancel()
+        if server is not None:
+            server.close()
+            try:
+                await server.wait_closed()
+            except Exception:
+                pass
+
+
+async def authenticate_browser_impl(service, page) -> dict:
+    """Platform dispatcher: desktop public WebAuth, mobile loopback listener."""
+    if desktop_webauth_available(page):
+        return await authenticate_webauth_impl(service, page)
+    if mobile_loopback_available(page):
+        return await _authenticate_mobile_loopback_impl(service, page)
+    return {
+        "success": False,
+        "email": "",
+        "error": "Automatic browser sign-in is not available on this platform.",
+    }
 
 
 async def check_auth_impl(service) -> dict:

@@ -30,6 +30,20 @@ def _parse_propagation_response(resp) -> dict:
     return {}
 
 
+_EPHEMERAL_AUTH = {
+    "dfs_ephemeral": {
+        "kind": "drive",
+        "label": "Google Drive",
+        "service": "Drive mount",
+    },
+    "auth_user_ephemeral": {
+        "kind": "gcp",
+        "label": "Google Cloud",
+        "service": "GCP authentication",
+    },
+}
+
+
 def _drive_propagation_failure_message(status: int | None, data: dict) -> str:
     """Actionable text for a failed Drive credential propagation."""
     headline = "Drive credentials could not be propagated"
@@ -415,21 +429,29 @@ async def exec_code_impl(
             from colab_cli.auth import get_credentials
             from colab_cli.utils import get_status_code
 
-            def drivefs_hook(deserialize_msg, wsclient):
+            def ephemeral_auth_hook(deserialize_msg, wsclient):
                 content = deserialize_msg.get("content", {})
-                if content.get("request", {}).get("authType") != "dfs_ephemeral":
+                auth_type = str(
+                    content.get("request", {}).get("authType") or ""
+                ).lower()
+                meta = _EPHEMERAL_AUTH.get(auth_type)
+                if meta is None:
                     return False
+                is_gcp = auth_type == "auth_user_ephemeral"
+                auth_label = meta["label"]
+                service_label = meta["service"]
+                ephemeral_kind = meta["kind"]
 
                 msg_id = deserialize_msg.get("metadata", {}).get("colab_msg_id")
                 if on_output:
                     on_output(
-                        "Drive mount needs Google credentials — checking authorization..."
+                        f"{service_label} needs Google credentials — checking authorization..."
                     )
 
                 url = f"{st.client.colab_domain}/tun/m/credentials-propagation/{s.endpoint}"
                 base_params = {
                     "authuser": "0",
-                    "authtype": "dfs_ephemeral",
+                    "authtype": auth_type,
                     "version": "2",
                     "propagate": "true",
                     "record": "false",
@@ -445,14 +467,18 @@ async def exec_code_impl(
                     resp = creds.request("GET", url, params=params)
                     token = None
                     if get_status_code(resp) == 200:
-                        token = _parse_propagation_response(resp).get("token")
+                        parsed = _parse_propagation_response(resp)
+                        token = parsed.get("token") or parsed.get("xsrfToken")
                     headers = {"x-goog-colab-token": token}
+                    post_kwargs = {}
+                    if auth_type == "dfs_ephemeral":
+                        post_kwargs["files"] = {"file_id": (None, "empty.ipynb")}
                     resp = creds.request(
                         "POST",
                         url,
                         params=params,
                         headers=headers,
-                        files={"file_id": (None, "empty.ipynb")},
+                        **post_kwargs,
                     )
                     return (
                         get_status_code(resp),
@@ -480,7 +506,7 @@ async def exec_code_impl(
                         on_output(message)
                     history_logger().log_event(
                         session_name,
-                        "drive_auth_failed",
+                        "gcp_auth_failed" if is_gcp else "drive_auth_failed",
                         {"status": status, "body": (body or "")[:2000]},
                     )
 
@@ -499,12 +525,19 @@ async def exec_code_impl(
                             callback(success, message)
                         except Exception:
                             logger.debug(
-                                "Drive auth dialog close failed", exc_info=True
+                                "Ephemeral auth dialog close failed", exc_info=True
                             )
 
                 def _abort_cancelled():
                     if on_output:
-                        on_output("Drive authorization cancelled — mount aborted.")
+                        on_output(
+                            f"{auth_label} authorization cancelled — {service_label} aborted."
+                        )
+                    if is_gcp:
+                        try:
+                            service._gcp_auth_cancelled = True
+                        except Exception:
+                            pass
                     _finish_auth(False, None)
                     _send_reply()
                     return True
@@ -517,22 +550,26 @@ async def exec_code_impl(
                 if _auth_cancelled():
                     return _abort_cancelled()
                 if not data.get("success"):
-                    uri = data.get("unauthorized_redirect_uri")
+                    uri = data.get("unauthorized_redirect_uri") or data.get(
+                        "unauthorizedRedirectUri"
+                    )
                     if uri:
                         if active_stdin_hook:
                             if on_output:
                                 on_output(
-                                    "Google Drive authorization required — opening sign-in dialog."
+                                    f"{auth_label} authorization required — opening sign-in dialog."
                                 )
                             prompt_text = (
-                                "Google Drive Authorization Required\n\n"
-                                "Click 'Open Link in Browser' below and grant access to your Google Drive.\n\n"
+                                f"{auth_label} Authorization Required\n\n"
+                                f"Click 'Open Link in Browser' below and grant access to your {auth_label}.\n\n"
                                 "After granting access, return here and tap 'Confirm & Continue'.\n\n"
                                 + uri
                             )
                             try:
                                 active_stdin_hook(
-                                    prompt_text, on_complete=completion
+                                    prompt_text,
+                                    on_complete=completion,
+                                    ephemeral_kind=ephemeral_kind,
                                 )
                             except TypeError:
                                 # Custom hooks in tests/embedders accept only the prompt.
@@ -541,7 +578,7 @@ async def exec_code_impl(
                                 return _abort_cancelled()
                         elif on_output:
                             on_output(
-                                f"ERROR: Drive authorization required. Visit: {uri}"
+                                f"ERROR: {auth_label} authorization required. Visit: {uri}"
                             )
                             _send_reply()
                             return True
@@ -563,7 +600,7 @@ async def exec_code_impl(
                     if status == 200:
                         if on_output:
                             on_output(
-                                "Credentials propagated — resuming Drive mount..."
+                                f"Credentials propagated — resuming {service_label}..."
                             )
                         _finish_auth(True)
                         _send_reply()
@@ -584,7 +621,7 @@ async def exec_code_impl(
                 _send_reply()
                 return True
 
-            runtime.colab_request_hook = drivefs_hook
+            runtime.colab_request_hook = ephemeral_auth_hook
 
         active_stdin_hook = stdin_hook or service.default_stdin_hook
         wrapped_user_stdin_hook = None
@@ -679,7 +716,7 @@ async def exec_code_impl(
                             service._untrack_runtime(old_runtime)
                             service._track_runtime(runtime)
                             if intercept_oauth:
-                                runtime.colab_request_hook = drivefs_hook
+                                runtime.colab_request_hook = ephemeral_auth_hook
                             continue
                     logger.warning(
                         "Kernel execution lost the runtime for session %s; "

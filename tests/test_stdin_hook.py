@@ -25,6 +25,13 @@ _DRIVE_PROMPT = (
     "authorize-for-drive-credentials-ephem&state=x"
 )
 
+_GCP_PROMPT = (
+    "Google Cloud Authorization Required\n\n"
+    "https://accounts.google.com/o/oauth2/v2/auth?"
+    "redirect_uri=https%3A%2F%2Fcolab.research.google.com%2Ftun%2Fm%2F"
+    "authorize-for-cloud-credentials-ephem&state=x"
+)
+
 
 class _Page:
     def __init__(self):
@@ -191,3 +198,32 @@ def test_non_oauth_cancel_returns_empty_value():
     assert not worker.is_alive()
     assert result["value"] == ""
     assert dialog.open is False
+
+
+def test_gcp_ephemeral_prompt_confirm_and_completion():
+    page = _Page()
+    snacks = []
+    completion = {}
+    worker, result = _start(
+        page,
+        _GCP_PROMPT,
+        snack_func=snacks.append,
+        on_complete=completion,
+        ephemeral_kind="gcp",
+    )
+    dialog = page.dialogs[0]
+    texts = [getattr(c, "value", "") for c in dialog.content.controls]
+    assert any("Google Cloud Authorization Required" in t for t in texts)
+
+    dialog.actions[1].on_click(None)  # Confirm & Continue
+    worker.join(2)
+    assert not worker.is_alive()
+    assert result["value"] == ""
+    assert completion["outcome"]["value"] == "confirmed"
+    assert dialog.open is True
+    assert dialog.title.value == "Verifying Authorization..."
+
+    completion["fn"](True, None)
+    assert dialog.open is False
+    assert completion["outcome"]["value"] == "closed"
+    assert any("Google Cloud authorized successfully" in s for s in snacks)

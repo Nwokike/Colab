@@ -44,3 +44,32 @@ def test_build_page_3_renders():
 
 def test_onboarding_screen_callable():
     assert callable(OnboardingScreen)
+
+
+def test_manual_auth_fallback_fetches_and_launches_url(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    import flet as ft
+
+    from screens import onboarding
+
+    calls = []
+
+    class _Colab:
+        async def get_auth_url(self):
+            calls.append("get_url")
+            return "https://accounts.google.com/o/oauth2/auth?x=1"
+
+    class _Launcher:
+        async def launch_url(self, url):
+            calls.append(("launch", url))
+            return True
+
+    monkeypatch.setattr(ft, "UrlLauncher", _Launcher)
+    url = asyncio.run(
+        onboarding.open_manual_auth_url(SimpleNamespace(colab=_Colab()))
+    )
+
+    assert url == "https://accounts.google.com/o/oauth2/auth?x=1"
+    assert calls == ["get_url", ("launch", url)]
