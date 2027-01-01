@@ -13,9 +13,12 @@ from core.theme import AppColors
 logger = logging.getLogger("colab")
 
 
-def _close_active_auth(page: ft.Page):
+def _close_dialog(page: ft.Page, dialog) -> None:
+    """Close one specific dialog without disturbing any dialog opened later."""
     try:
-        page.pop_dialog()
+        if dialog.open:
+            dialog.open = False
+            page.update()
     except Exception:
         logger.exception("Suppressed exception")
 
@@ -28,6 +31,16 @@ async def on_mount_drive(
     snack=None,
     stdin_hook=None,
 ):
+    cancelled = {"value": False}
+
+    def _cancel(e=None):
+        cancelled["value"] = True
+        try:
+            colab_service.cancel()
+        except Exception:
+            logger.debug("Cancelling Drive mount failed", exc_info=True)
+        _close_dialog(page, dialog)
+
     dialog = ft.AlertDialog(
         title=ft.Text("Mounting Google Drive..."),
         content=ft.Column(
@@ -56,7 +69,7 @@ async def on_mount_drive(
             tight=True,
             spacing=tokens.SPACE_SM,
         ),
-        actions=[ft.TextButton("Cancel", on_click=lambda e: _close_active_auth(page))],
+        actions=[ft.TextButton("Cancel", on_click=_cancel)],
         modal=True,
     )
     page.show_dialog(dialog)
@@ -77,6 +90,8 @@ async def on_mount_drive(
             on_output=_output_handler,
             stdin_hook=stdin_hook,
         )
+        if cancelled["value"]:
+            return
         if not ok:
             raise RuntimeError(
                 "Drive mount did not complete. Check authorization and retry."
@@ -99,16 +114,19 @@ async def on_mount_drive(
                 spacing=tokens.SPACE_SM,
             )
             dialog.actions = [
-                ft.FilledButton("Done", on_click=lambda e: _close_active_auth(page))
+                ft.FilledButton("Done", on_click=lambda e: _close_dialog(page, dialog))
             ]
             dialog.update()
 
             async def _auto_close():
                 await asyncio.sleep(1.5)
-                _close_active_auth(page)
+                _close_dialog(page, dialog)
 
             page.run_task(_auto_close)
     except Exception as ex:
+        if cancelled["value"]:
+            logger.debug("Mount Drive cancelled")
+            return
         logger.exception("Mount Drive failed")
         if dialog.open:
             dialog.title = ft.Text("Failed")
@@ -124,7 +142,7 @@ async def on_mount_drive(
                 spacing=tokens.SPACE_SM,
             )
             dialog.actions = [
-                ft.FilledButton("Close", on_click=lambda e: _close_active_auth(page))
+                ft.FilledButton("Close", on_click=lambda e: _close_dialog(page, dialog))
             ]
             dialog.update()
 
@@ -137,6 +155,16 @@ async def on_auth_gcp(
     snack=None,
     stdin_hook=None,
 ):
+    cancelled = {"value": False}
+
+    def _cancel(e=None):
+        cancelled["value"] = True
+        try:
+            colab_service.cancel()
+        except Exception:
+            logger.debug("Cancelling GCP auth failed", exc_info=True)
+        _close_dialog(page, dialog)
+
     dialog = ft.AlertDialog(
         title=ft.Text("Authenticating GCP..."),
         content=ft.Column(
@@ -165,7 +193,7 @@ async def on_auth_gcp(
             tight=True,
             spacing=tokens.SPACE_SM,
         ),
-        actions=[ft.TextButton("Cancel", on_click=lambda e: _close_active_auth(page))],
+        actions=[ft.TextButton("Cancel", on_click=_cancel)],
         modal=True,
     )
     page.show_dialog(dialog)
@@ -185,6 +213,8 @@ async def on_auth_gcp(
             on_output=_output_handler,
             stdin_hook=stdin_hook,
         )
+        if cancelled["value"]:
+            return
         if not ok:
             raise RuntimeError("GCP authentication did not complete. Retry.")
         if dialog.open:
@@ -205,16 +235,19 @@ async def on_auth_gcp(
                 spacing=tokens.SPACE_SM,
             )
             dialog.actions = [
-                ft.FilledButton("Done", on_click=lambda e: _close_active_auth(page))
+                ft.FilledButton("Done", on_click=lambda e: _close_dialog(page, dialog))
             ]
             dialog.update()
 
             async def _auto_close():
                 await asyncio.sleep(1.5)
-                _close_active_auth(page)
+                _close_dialog(page, dialog)
 
             page.run_task(_auto_close)
     except Exception as ex:
+        if cancelled["value"]:
+            logger.debug("Auth GCP cancelled")
+            return
         logger.exception("Auth GCP failed")
         if dialog.open:
             dialog.title = ft.Text("Failed")
@@ -230,6 +263,6 @@ async def on_auth_gcp(
                 spacing=tokens.SPACE_SM,
             )
             dialog.actions = [
-                ft.FilledButton("Close", on_click=lambda e: _close_active_auth(page))
+                ft.FilledButton("Close", on_click=lambda e: _close_dialog(page, dialog))
             ]
             dialog.update()

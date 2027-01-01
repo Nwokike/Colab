@@ -596,7 +596,7 @@ def FilesScreen(session_name: str) -> ft.Control:
                 bgcolor=ft.Colors.TRANSPARENT,
             ),
             ft.Divider(height=1, thickness=1),
-            pooled_native_ad("files-1", size="medium", page=page),
+            pooled_native_ad("files-1", size="small", page=page),
             ft.Container(content=body, expand=True, padding=0),
         ],
         spacing=0,

@@ -44,40 +44,15 @@ def history_dir() -> str:
     return os.path.join(storage_root(), "history")
 
 
-def settings_path() -> str:
-    """CLI settings (public-API preference/support flags) in app storage."""
-    return os.path.join(storage_root(), "settings.json")
-
-
 def configure_state(state, auth_method: str = "oauth2"):
     """Apply the app's paths to a ``colab_cli.common.State`` instance."""
     from colab_cli.auth import AuthProvider
-    from colab_cli.state import SettingsStore
 
     state.config_path = sessions_path()
     state.client_oauth_config = oauth_config_path()
     state.auth_provider = (
         AuthProvider.ADC if auth_method == "adc" else AuthProvider.OAUTH2
     )
-    try:
-        store = SettingsStore(settings_path())
-        if hasattr(state, "_settings_store") or "_settings_store" in dir(
-            type(state)
-        ):
-            state._settings_store = store
-        else:
-            logger.warning(
-                "colab_cli.State has no _settings_store; the Public API "
-                "preference will not persist"
-            )
-    except Exception:
-        logger.warning("Could not configure CLI settings store", exc_info=True)
-    try:
-        from core.state import state as app_state
-
-        state.use_public_api = bool(getattr(app_state, "use_public_api", False))
-    except Exception:
-        state.use_public_api = False
     return state
 
 
@@ -101,20 +76,6 @@ def get_state(auth_method: str = "oauth2"):
                 AuthProvider.ADC if auth_method == "adc" else AuthProvider.OAUTH2
             )
         return _state
-
-
-def set_use_public_api(enabled: bool) -> None:
-    """Persist the app's Public API choice and reset the cached CLI client."""
-    try:
-        from core.state import state as app_state
-
-        app_state.use_public_api = bool(enabled)
-    except Exception:
-        pass
-    with _lock:
-        if _state is not None:
-            _state.use_public_api = bool(enabled)
-    reset_client()
 
 
 def history_logger():

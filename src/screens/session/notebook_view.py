@@ -22,7 +22,7 @@ import flet as ft
 _ASSISTANT_TAB_NAME = "Assistant"
 
 from components.env_dialog import show_env_override_dialog
-from components.native_ad import pooled_native_ad
+from components.native_ad import insert_periodic_ads, pooled_native_ad
 from components.notebook_cell import CellData, NotebookCell
 from components.notebook_toolbar import build_notebook_toolbar
 from components.shortcuts_help import open_shortcuts_help
@@ -1197,7 +1197,7 @@ def NotebookView(
                         ),
                         # Banner inside the export dialog — the owner asked
                         # for a banner here. Pooled: one build, reused.
-                        pooled_native_ad("notebook-export-1", size="medium", page=page),
+                        pooled_native_ad("notebook-export-1", size="small", page=page),
                     ],
                     spacing=tokens.SPACE_XS,
                     tight=True,
@@ -1527,8 +1527,7 @@ def NotebookView(
         )
     active_cells = active_tab["cells"] if active_tab else []
     cell_controls = []
-    cell_ad_ordinal = 0
-    for i, cell in enumerate(active_cells):
+    for cell in active_cells:
         cell_controls.append(
             NotebookCell(
                 cell,
@@ -1554,16 +1553,9 @@ def NotebookView(
                 ),
             )
         )
-        if (i + 1) % 2 == 0:
-            # One pooled native ad per ordinal, alternating medium/small so
-            # consecutive ads vary without rebuilding live ads on re-render.
-            ad_size = "medium" if cell_ad_ordinal % 2 == 0 else "small"
-            cell_ad_ordinal += 1
-            cell_controls.append(
-                pooled_native_ad(
-                    f"notebook-cell-{i}", size=ad_size, page=page
-                )
-            )
+    cell_controls = insert_periodic_ads(
+        cell_controls, slot_prefix="notebook-ads", page=page
+    )
 
     # ── Notebook tab bar (mirrors the terminal panel's tab pattern) ─────────
     def _tab_button(tab):
@@ -1693,16 +1685,6 @@ def NotebookView(
             padding=ft.Padding(tokens.SPACE_MD, 0, tokens.SPACE_MD, tokens.SPACE_XL),
         )
 
-    # The bottom banner belongs to notebook tabs only (script tabs carry the
-    # sticky one in their toolbar — one banner per screen, not two), AND only
-    # until the first cell has run: once anything has run, the per-cell banners
-    # (every 2 cells) are the ones that remain. Owner's rule from the 11/7 log.
-    tab = _get_tab() or {}
-    tab_is_script = tab.get("view") == "script"
-    any_cell_ran = any(
-        (getattr(c, "outputs", None) or []) for c in (tab.get("cells") or [])
-    )
-    show_bottom_banner = (not tab_is_script) and (not any_cell_ran)
     notebook_body = ft.Column(
         controls=[
             action_row,
@@ -1713,7 +1695,6 @@ def NotebookView(
                 ),
             ),
             _document_container(),
-            *([pooled_native_ad("notebook-bottom-1", size="medium", page=page)] if show_bottom_banner else []),
             ft.Container(height=tokens.SPACE_XXXL * 3),
             focus_sink,
         ],

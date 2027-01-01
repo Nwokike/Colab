@@ -398,3 +398,163 @@ def _flatten(control, out=None) -> list[str]:
         if inner is not None and inner is not control:
             _flatten(inner, out)
     return out
+
+
+# ── 2.4.0 fixes: styling, alternating helper, consent, placement ────────────
+
+
+def test_native_ad_cta_is_filled_brand_button(monkeypatch):
+    import flet_ads as fta
+
+    from components import native_ad
+    from core.theme import AppColors
+
+    built = _spy_native_ad(monkeypatch)
+    state.is_premium = False
+    native_ad.build_native_ad(_FakePage(mobile=True), size="medium")
+    cta = built[0]["template_style"].call_to_action_text_style
+    assert cta.color == ft.Colors.WHITE
+    assert cta.bgcolor in (AppColors.LIGHT_PRIMARY, AppColors.DARK_PRIMARY)
+    assert cta.font_style == fta.NativeAdTemplateFontStyle.BOLD
+
+
+def test_insert_periodic_ads_alternates_medium_small_between_items(monkeypatch):
+    import flet_ads as fta
+
+    from components import native_ad
+
+    built = _spy_native_ad(monkeypatch)
+    state.is_premium = False
+    page = _FakePage(mobile=True)
+    rows = [ft.Text(f"row-{i}") for i in range(5)]
+
+    out = native_ad.insert_periodic_ads(
+        rows, slot_prefix="feed", every=2, page=page
+    )
+    assert len(out) == 7
+    assert [
+        b["template_style"].template_type for b in built
+    ] == [fta.NativeAdTemplateType.MEDIUM, fta.NativeAdTemplateType.SMALL]
+
+    # The ad is never inserted after the final item.
+    built.clear()
+    out4 = native_ad.insert_periodic_ads(
+        rows[:4], slot_prefix="feed-4", every=2, page=page
+    )
+    assert len(out4) == 5
+    assert len(built) == 1
+
+    # Too short for an ad: no ad at all.
+    built.clear()
+    out2 = native_ad.insert_periodic_ads(
+        rows[:2], slot_prefix="feed-2", every=2, page=page
+    )
+    assert len(out2) == 2
+    assert built == []
+
+
+def test_gather_consent_uses_only_consent_manager(monkeypatch):
+    """The 2.4.0 consent additions were undone; only UMP remains."""
+    import flet_ads as fta
+
+    made = []
+
+    class _Consent:
+        def __init__(self):
+            made.append(self)
+            self.calls = []
+
+        async def request_consent_info_update(self):
+            self.calls.append("info")
+
+        async def load_and_show_consent_form_if_required(self):
+            self.calls.append("form")
+
+        async def can_request_ads(self):
+            self.calls.append("can")
+            return True
+
+    def _not_allowed(*args, **kwargs):
+        raise AssertionError("MobileAds/RequestConfiguration must not be used")
+
+    monkeypatch.setattr(fta, "ConsentManager", _Consent)
+    monkeypatch.setattr(fta, "MobileAds", _not_allowed)
+    monkeypatch.setattr(fta, "RequestConfiguration", _not_allowed)
+    state.is_premium = False
+    svc = _ad_service(mobile=True)
+
+    asyncio.run(svc.gather_consent())
+
+    assert len(made) == 1
+    assert made[0].calls == ["info", "form", "can"]
+    assert svc._consent_manager is made[0]
+    assert not hasattr(svc, "_mobile_ads")
+
+
+def test_advanced_settings_has_no_ad_privacy_or_public_api_rows():
+    from screens.settings.advanced_section import build_advanced_section
+
+    page = _FakePage(mobile=True)
+    state_ = types.SimpleNamespace(logtostderr=True)
+    services = types.SimpleNamespace(
+        ad_service=_ad_service(mobile=True), storage=None
+    )
+    column = build_advanced_section(page, state_, services)
+    text = " ".join(_flatten(column))
+    assert "Log to Stderr" in text
+    assert "Public API" not in text
+    assert "Privacy" not in text
+
+
+def test_ad_placement_rules_in_screens():
+    root = _HERE.parent / "src"
+    settings = (root / "screens/settings/__init__.py").read_text(encoding="utf-8")
+    start = settings.index("sections: tuple")
+    block = settings[start : settings.index("controls: list", start)]
+    positions = [
+        block.index(token)
+        for token in (
+            '"settings-top"',
+            "build_premium_section",
+            '"settings-after-premium"',
+            "build_advanced_section",
+            '"settings-about"',
+            "build_about_section",
+        )
+    ]
+    assert positions == sorted(positions)
+    assert "settings-bottom" not in settings
+
+    assert '"files-1", size="small"' in (
+        root / "screens/files/__init__.py"
+    ).read_text(encoding="utf-8")
+    assert '"script-1", size="small"' in (
+        root / "screens/session/script_view.py"
+    ).read_text(encoding="utf-8")
+    notebook = (root / "screens/session/notebook_view.py").read_text(
+        encoding="utf-8"
+    )
+    assert '"notebook-export-1", size="small"' in notebook
+    assert "notebook-bottom-1" not in notebook
+    assert "insert_periodic_ads(" in notebook
+    assert "notebook-ads" in notebook
+
+
+def test_public_api_toggle_removed():
+    root = _HERE.parent / "src"
+    assert "STORAGE_USE_PUBLIC_API" not in (
+        root / "core/constants.py"
+    ).read_text(encoding="utf-8")
+    assert "use_public_api" not in (root / "core/state.py").read_text(
+        encoding="utf-8"
+    )
+    cli_state = (root / "services/colab/cli_state.py").read_text(
+        encoding="utf-8"
+    )
+    assert "set_use_public_api" not in cli_state
+    assert "settings_path" not in cli_state
+    advanced = (root / "screens/settings/advanced_section.py").read_text(
+        encoding="utf-8"
+    )
+    assert "Public API" not in advanced
+    assert "Privacy" not in advanced

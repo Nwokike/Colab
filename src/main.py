@@ -699,17 +699,6 @@ class AppController:
             else:
                 state.logtostderr = True
 
-            saved_public_api = await self.storage.get(
-                constants.STORAGE_USE_PUBLIC_API
-            )
-            state.use_public_api = saved_public_api == "true"
-            try:
-                from services.colab.cli_state import set_use_public_api
-
-                set_use_public_api(state.use_public_api)
-            except Exception:
-                logger.debug("Public API preference apply skipped", exc_info=True)
-
             # Restore the onboarding flag HERE, before any network call: the
             # shell renders as soon as app_ready flips, and a boot path that
             # leaves onboarding_done at its False default paints a flash of

@@ -35,7 +35,6 @@ def build_data_section(page: ft.Page, state, services) -> ft.Column:
                     constants.STORAGE_LOG_FORMAT,
                     constants.STORAGE_LOGTOSTDERR,
                     constants.STORAGE_DRIVE_MOUNT_PATH,
-                    constants.STORAGE_USE_PUBLIC_API,
                 ]:
                     try:
                         await services.storage.delete(key)

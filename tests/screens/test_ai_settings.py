@@ -237,7 +237,7 @@ def test_a_broken_section_does_not_blank_the_screen(monkeypatch):
     # `render_settings` builds the tree with the patched-in broken section, so
     # the column below already holds the error card in the assistant's place.
     controls = list(getattr(column, "controls", []) or [])
-    assert len(controls) == 14, f"expected 13 sections + spacer, got {len(controls)}"
+    assert len(controls) == 15, f"expected 14 sections + spacer, got {len(controls)}"
 
     from tests.screens.settings_harness import texts_of
 

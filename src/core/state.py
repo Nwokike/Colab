@@ -97,7 +97,6 @@ class AppState:
     default_log_format: str = "ipynb"
     drive_mount_path: str = "/content/drive"
     logtostderr: bool = True
-    use_public_api: bool = False
 
     # ── Auth ──────────────────────────────────────────────────────────────────
     is_authenticated: bool = False

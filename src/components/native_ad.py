@@ -106,7 +106,8 @@ def _template_style(fta, size: str, light: bool):
         ),
         call_to_action_text_style=fta.NativeAdTemplateTextStyle(
             size=tokens.FONT_SM,
-            color=accent,
+            color=ft.Colors.WHITE,
+            bgcolor=accent,
             font_style=fta.NativeAdTemplateFontStyle.BOLD,
         ),
     )
@@ -181,6 +182,37 @@ def pooled_native_ad(
         ad = build_native_ad(resolved, size=size)
         _AD_POOL[key] = ad
     return ad
+
+
+def alternating_native_ad(
+    slot_prefix: str, ad_index: int, *, page: ft.Page | None = None
+) -> Control:
+    """One ad in a Medium → Small alternation (ad_index 0 starts with Medium)."""
+    size = NATIVE_MEDIUM if ad_index % 2 == 0 else NATIVE_SMALL
+    return pooled_native_ad(f"{slot_prefix}-{ad_index}", size=size, page=page)
+
+
+def insert_periodic_ads(
+    items: list[Control],
+    *,
+    slot_prefix: str,
+    every: int = 2,
+    page: ft.Page | None = None,
+) -> list[Control]:
+    """Insert alternating native ads between items every ``every`` items.
+
+    Never inserts after the last item. Sizes alternate Medium → Small → Medium
+    starting with Medium at ad index 0, matching Proot-distro's pattern.
+    """
+    every = max(every, 1)
+    out: list[Control] = []
+    ad_index = 0
+    for index, item in enumerate(items):
+        out.append(item)
+        if (index + 1) % every == 0 and index != len(items) - 1:
+            out.append(alternating_native_ad(slot_prefix, ad_index, page=page))
+            ad_index += 1
+    return out
 
 
 def clear_native_ad_pool() -> None:

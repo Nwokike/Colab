@@ -1171,3 +1171,89 @@ def test_adopt_transcript_ignores_half_an_exchange(tmp_path, monkeypatch):
     )
     assert [t.get("role") for t in session._turns] == ["user", "assistant"]
     assert [t.get("text") for t in session._turns] == ["ok", "fine"]
+
+
+# ── inline native ads ───────────────────────────────────────────────────────
+
+
+def _final_turn(text: str) -> dict:
+    turn = assistant_view._empty_turn()
+    turn["text"] = text
+    turn["partial"] = False
+    return turn
+
+
+def test_inline_ads_every_two_completed_replies_between_turns(tmp_path, monkeypatch):
+    import flet as ft
+
+    calls = []
+
+    def _fake_ad(prefix, index, *, page=None):
+        calls.append((prefix, index, page))
+        return ft.Text(f"AD-{index}")
+
+    monkeypatch.setattr(assistant_view, "alternating_native_ad", _fake_ad)
+    session = _session(tmp_path, monkeypatch)
+    session._turns[:] = [
+        {"role": "user", "text": "q1"},
+        _final_turn("a1"),
+        {"role": "user", "text": "q2"},
+        _final_turn("a2"),
+        {"role": "user", "text": "q3"},
+        _final_turn("a3"),
+        {"role": "user", "text": "q4"},
+        _final_turn("a4"),
+        {"role": "user", "text": "q5"},
+    ]
+
+    session._render()
+
+    assert [(prefix, index) for prefix, index, _ in calls] == [
+        ("assistant-ads", 0),
+        ("assistant-ads", 1),
+    ]
+    assert calls[0][2] is session.page
+    controls = session._list.controls
+    assert len(controls) == 11
+    assert controls[4].value == "AD-0"
+    assert controls[9].value == "AD-1"
+
+
+def test_inline_ads_skip_partial_and_trailing_reply(tmp_path, monkeypatch):
+    import flet as ft
+
+    calls = []
+
+    def _fake_ad(prefix, index, *, page=None):
+        calls.append((prefix, index))
+        return ft.Text(f"AD-{index}")
+
+    monkeypatch.setattr(assistant_view, "alternating_native_ad", _fake_ad)
+    session = _session(tmp_path, monkeypatch)
+    partial = assistant_view._empty_turn()
+    partial["text"] = "a2"
+    session._turns[:] = [
+        {"role": "user", "text": "q1"},
+        _final_turn("a1"),
+        {"role": "user", "text": "q2"},
+        partial,
+        {"role": "user", "text": "q3"},
+    ]
+
+    session._render()
+    assert calls == []
+
+    partial["partial"] = False
+    session._render()
+    assert calls == [("assistant-ads", 0)]
+
+    # The final assistant turn is never followed by an ad.
+    calls.clear()
+    session._turns[:] = [
+        {"role": "user", "text": "q1"},
+        _final_turn("a1"),
+        {"role": "user", "text": "q2"},
+        _final_turn("a2"),
+    ]
+    session._render()
+    assert calls == []

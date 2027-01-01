@@ -16,6 +16,10 @@ def show_stdin_dialog(
     """Interactive dialog for kernel/GCP OAuth stdin requests."""
     input_event = threading.Event()
     user_input = {"value": ""}
+    # pending -> confirmed -> closed (normal flow); cancelled on Cancel/Back
+    # or external Stop. Drive's hook uses this to distinguish Confirm from
+    # Cancel before propagating credentials.
+    outcome = {"value": "pending"}
 
     if isinstance(prompt, dict):
         content_dict = prompt.get("content", {})
@@ -53,58 +57,97 @@ def show_stdin_dialog(
         if not dialog.open:
             return
         dialog.open = False
-        page.update()
+        try:
+            page.update()
+        except Exception:
+            logger.debug("Could not close stdin dialog", exc_info=True)
+        if outcome["value"] in ("pending", "confirmed"):
+            outcome["value"] = "closed"
         if snack_func and success and is_ephemeral_drive_oauth:
             snack_func("✅ Google Drive authorized successfully!")
         elif snack_func and not success and message:
             snack_func(f"❌ {message}")
 
+    async def _close_dialog_async(success=True, message=None):
+        _close_dialog(success, message)
+
+    def _close_from_thread(success=True, message=None):
+        """Schedule the dialog close on the page loop (safe for worker threads)."""
+        try:
+            page.run_task(_close_dialog_async, success, message)
+        except Exception:
+            logger.debug("Could not schedule stdin dialog close", exc_info=True)
+            _close_dialog(success, message)
+
+    def _cancel_input(message: str):
+        outcome["value"] = "cancelled"
+        _close_dialog(False, message)
+        input_event.set()
+
     on_complete = kwargs.get("on_complete")
     if isinstance(on_complete, dict):
-        on_complete["fn"] = _close_dialog
+        on_complete["fn"] = _close_from_thread
+        on_complete["outcome"] = outcome
+
+    def _show_verifying():
+        dialog.title = ft.Text("Verifying Authorization...")
+        dialog.content = ft.Column(
+            [
+                ft.Row(
+                    [
+                        ft.ProgressRing(
+                            width=tokens.SPINNER_MD,
+                            height=tokens.SPINNER_MD,
+                            stroke_width=3,
+                        ),
+                        ft.Text(
+                            "Checking credentials with Google servers...",
+                            size=tokens.FONT_SM,
+                            weight=ft.FontWeight.BOLD,
+                        ),
+                    ],
+                    spacing=tokens.SPACE_MD,
+                ),
+                ft.Text(
+                    "Please wait up to 20 seconds while Google syncs your authorization across their backend...",
+                    size=tokens.FONT_XS,
+                    color=ft.Colors.ON_SURFACE_VARIANT,
+                ),
+            ],
+            tight=True,
+            spacing=tokens.SPACE_SM,
+        )
+        dialog.actions = [
+            ft.TextButton(
+                "Cancel",
+                on_click=lambda e: _cancel_input("Authorization cancelled"),
+            )
+        ]
+        dialog.update()
 
     def _submit_input(e=None):
         if not dialog.open:
             return
-        user_input["value"] = dialog_field.value or ""
         if is_ephemeral_drive_oauth:
-            dialog.title = ft.Text("Verifying Authorization...")
-            dialog.content = ft.Column(
-                [
-                    ft.Row(
-                        [
-                            ft.ProgressRing(
-                                width=tokens.SPINNER_MD,
-                                height=tokens.SPINNER_MD,
-                                stroke_width=3,
-                            ),
-                            ft.Text(
-                                "Checking credentials with Google servers...",
-                                size=tokens.FONT_SM,
-                                weight=ft.FontWeight.BOLD,
-                            ),
-                        ],
-                        spacing=tokens.SPACE_MD,
-                    ),
-                    ft.Text(
-                        "Please wait up to 20 seconds while Google syncs your authorization across their backend...",
-                        size=tokens.FONT_XS,
-                        color=ft.Colors.ON_SURFACE_VARIANT,
-                    ),
-                ],
-                tight=True,
-                spacing=tokens.SPACE_SM,
-            )
-            dialog.actions = [
-                ft.TextButton(
-                    "Cancel",
-                    on_click=lambda e: _close_dialog(False, "Authorization cancelled"),
-                )
-            ]
-            dialog.update()
+            outcome["value"] = "confirmed"
+            _show_verifying()
         else:
+            user_input["value"] = dialog_field.value or ""
+            outcome["value"] = "closed"
             dialog.open = False
-            page.update()
+            try:
+                page.update()
+            except Exception:
+                logger.debug("Could not close stdin dialog", exc_info=True)
+        input_event.set()
+
+    def _cancel_handler(e=None):
+        if is_ephemeral_drive_oauth:
+            _cancel_input("Authorization cancelled")
+            return
+        user_input["value"] = ""
+        outcome["value"] = "closed"
+        _close_dialog(False, None)
         input_event.set()
 
     dialog_field.on_submit = _submit_input
@@ -164,7 +207,7 @@ def show_stdin_dialog(
             controls=content_controls, tight=True, spacing=tokens.SPACE_MD
         ),
         actions=[
-            ft.TextButton("Cancel", on_click=lambda e: _submit_input()),
+            ft.TextButton("Cancel", on_click=_cancel_handler),
             ft.FilledButton(
                 "Confirm & Continue" if is_ephemeral_drive_oauth else "Submit",
                 on_click=_submit_input,
@@ -176,20 +219,25 @@ def show_stdin_dialog(
     def _on_dismiss(e=None):
         # Android system Back pops the dialog route directly. Unblock the
         # kernel with an empty reply instead of letting the worker wait out
-        # the 300 s timeout with no visible dialog.
+        # the 300 s timeout with no visible dialog. Anything except a
+        # programmatic-closed dialog counts as a cancel for Drive OAuth.
         user_input["value"] = ""
+        if outcome["value"] != "closed":
+            outcome["value"] = "cancelled"
         input_event.set()
 
     dialog.on_dismiss = _on_dismiss
 
     async def _show():
         if cancel_event is not None and cancel_event.is_set():
+            outcome["value"] = "cancelled"
             return
         page.show_dialog(dialog)
         await asyncio.sleep(0)
         page.update()
 
     if cancel_event is not None and cancel_event.is_set():
+        outcome["value"] = "cancelled"
         return ""
     page.run_task(_show)
     # Wait in short slices so Stop can close the dialog and unblock the
@@ -203,11 +251,8 @@ def show_stdin_dialog(
             break
         input_event.wait(min(0.25, remaining))
     if not input_event.is_set():
-        try:
-            dialog.open = False
-            page.update()
-        except Exception:
-            logger.debug("Could not close stdin dialog", exc_info=True)
+        outcome["value"] = "cancelled"
+        _close_dialog(False, None)
         return ""
     return user_input["value"]
 

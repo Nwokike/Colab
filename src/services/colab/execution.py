@@ -484,8 +484,38 @@ async def exec_code_impl(
                         {"status": status, "body": (body or "")[:2000]},
                     )
 
+                completion: dict = {}
+
+                def _auth_cancelled() -> bool:
+                    return (
+                        service._cancel_event.is_set()
+                        or completion.get("outcome", {}).get("value") == "cancelled"
+                    )
+
+                def _finish_auth(success=True, message=None):
+                    callback = completion.get("fn")
+                    if callable(callback):
+                        try:
+                            callback(success, message)
+                        except Exception:
+                            logger.debug(
+                                "Drive auth dialog close failed", exc_info=True
+                            )
+
+                def _abort_cancelled():
+                    if on_output:
+                        on_output("Drive authorization cancelled — mount aborted.")
+                    _finish_auth(False, None)
+                    _send_reply()
+                    return True
+
+                if _auth_cancelled():
+                    return _abort_cancelled()
+
                 # 1) Dry-run check: are credentials already authorized for this VM?
                 status, data, body = _post("true")
+                if _auth_cancelled():
+                    return _abort_cancelled()
                 if not data.get("success"):
                     uri = data.get("unauthorized_redirect_uri")
                     if uri:
@@ -501,13 +531,20 @@ async def exec_code_impl(
                                 + uri
                             )
                             try:
-                                active_stdin_hook(prompt_text)
+                                active_stdin_hook(
+                                    prompt_text, on_complete=completion
+                                )
                             except TypeError:
+                                # Custom hooks in tests/embedders accept only the prompt.
                                 active_stdin_hook(prompt_text)
+                            if _auth_cancelled():
+                                return _abort_cancelled()
                         elif on_output:
                             on_output(
                                 f"ERROR: Drive authorization required. Visit: {uri}"
                             )
+                            _send_reply()
+                            return True
                     else:
                         # Not an auth challenge: approving again cannot fix it.
                         _report_failure(status, data, body)
@@ -518,18 +555,30 @@ async def exec_code_impl(
                 #    to absorb Google's backend sync delay right after the user
                 #    grants access.
                 for attempt in range(6):
+                    if _auth_cancelled():
+                        return _abort_cancelled()
                     status, data, body = _post("false")
+                    if _auth_cancelled():
+                        return _abort_cancelled()
                     if status == 200:
                         if on_output:
                             on_output(
                                 "Credentials propagated — resuming Drive mount..."
                             )
+                        _finish_auth(True)
                         _send_reply()
                         return True
                     if attempt < 5:
-                        time.sleep(2.0)
+                        deadline = time.monotonic() + 2.0
+                        while time.monotonic() < deadline:
+                            if _auth_cancelled():
+                                return _abort_cancelled()
+                            time.sleep(
+                                min(0.2, max(0.0, deadline - time.monotonic()))
+                            )
 
                 _report_failure(status, data, body)
+                _finish_auth(False, None)
                 # Reply anyway so the kernel resumes and reports the real mount
                 # error instead of hanging until the execution timeout.
                 _send_reply()

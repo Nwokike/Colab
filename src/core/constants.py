@@ -39,7 +39,6 @@ STORAGE_KEEP_ALIVE_ON_DISCONNECT = "colab_keep_alive_on_disconnect"
 STORAGE_LOG_FORMAT = "colab_log_format"
 STORAGE_DRIVE_MOUNT_PATH = "colab_drive_mount_path"
 STORAGE_LOGTOSTDERR = "colab_logtostderr"
-STORAGE_USE_PUBLIC_API = "colab_use_public_api"
 # Usage cache (account data, NOT local prefs): survives Clear Local Data by
 # design — data_section.py deliberately omits these keys. TTL enforced in
 # code (usage_cache.CACHE_TTL_SEC). Retired-key policy: removal means stop
@@ -111,9 +110,6 @@ AD_INTERSTITIAL_UNIT_ID = "ca-app-pub-5679949845754640/7258916174"
 AD_REWARDED_UNIT_ID = "ca-app-pub-5679949845754640/9116370167"
 # Created in AdMob but not wired yet; kept for the next rewarded flow.
 AD_REWARDED_INTERSTITIAL_UNIT_ID = "ca-app-pub-5679949845754640/2550961814"
-
-# Ad requests test device ids (hashed, optional). Empty in production.
-AD_TEST_DEVICE_IDS: list[str] = []
 
 # ── Kiri License (license.kiri.ng) ──────────────────────────────────────────
 # The only checkout in this build: direct APK installs, Windows and Linux.

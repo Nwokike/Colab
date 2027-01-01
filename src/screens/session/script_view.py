@@ -253,7 +253,7 @@ def ScriptView(
             # The sticky banner, in the spot that is empty here but holds the
             # code/markdown selector in a notebook tab. Pooled (Sherlock): one
             # build per app run, never rebuilt by a re-render; 0x0 on desktop.
-            pooled_native_ad("script-1", size="medium", page=page),
+            pooled_native_ad("script-1", size="small", page=page),
             output_panel,
         ],
         spacing=tokens.SPACE_SM,

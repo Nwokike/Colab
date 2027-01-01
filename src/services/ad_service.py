@@ -22,7 +22,6 @@ import flet as ft
 from core.constants import (
     AD_INTERSTITIAL_UNIT_ID,
     AD_REWARDED_UNIT_ID,
-    AD_TEST_DEVICE_IDS,
 )
 from core.state import state
 
@@ -50,7 +49,6 @@ class AdService:
         self.page = page
         self._can_request_ads: bool = True
         self._consent_manager = None
-        self._mobile_ads = None
 
         # Interstitial preloader state.
         self._interstitial_preloader = None
@@ -143,26 +141,13 @@ class AdService:
         except Exception:
             logger.debug("Could not schedule ad callback", exc_info=True)
 
-    # ── Consent Management (UMP) + MobileAds ─────────────────────────────────
+    # ── Consent Management (UMP) ──────────────────────────────────────────────
 
     async def gather_consent(self):
         """Run UMP consent flow. Only shows UI in regulated regions (EEA/UK)."""
         if self._premium or not _HAS_ADS or not self._is_mobile():
             self._can_request_ads = True
             return
-        try:
-            self._mobile_ads = fta.MobileAds()
-            self._add_service(self._mobile_ads)
-            if AD_TEST_DEVICE_IDS:
-                await self._mobile_ads.update_request_configuration(
-                    fta.RequestConfiguration(
-                        test_device_ids=list(AD_TEST_DEVICE_IDS)
-                    )
-                )
-            self.page.run_task(self._log_sdk_info)
-        except Exception as e:
-            logger.debug("MobileAds setup skipped: %s", e)
-
         try:
             # Flet 1.2 auto-registers services, but keeping a strong reference
             # on the page keeps the consent flow alive across garbage collection.
@@ -174,13 +159,6 @@ class AdService:
         except Exception as e:
             logger.warning("UMP consent flow failed, defaulting to allow ads: %s", e)
             self._can_request_ads = True
-
-    async def _log_sdk_info(self) -> None:
-        try:
-            version = await self._mobile_ads.get_version()
-            logger.info("Google Mobile Ads SDK %s", version)
-        except Exception:
-            logger.debug("Could not read Mobile Ads SDK version", exc_info=True)
 
     async def show_privacy_options(self):
         """Show privacy options form if required by regulation (GDPR)."""
