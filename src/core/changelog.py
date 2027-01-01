@@ -3,6 +3,14 @@ date — works fully offline. One line per release; keep the entry for the
 current APP_VERSION in sync when bumping (guarded by tests)."""
 
 CHANGELOG: dict[str, str] = {
+    "2.4.1": (
+        "- Native ads now match the screen: glass-card ads in Settings,\n"
+        "  Home, Session selector and History; ads stay bare in chat,\n"
+        "  notebook, terminal, script and Files\n"
+        "- Assistant chat shows an inline ad after every completed reply\n"
+        "- Settings → About lists Proot-Distro, KTV Player, Sherlock and DDGS\n"
+        "- Updates check on app open, resume and reconnect"
+    ),
     "2.4.0": (
         "- Flet 1.2.3 and Google Colab CLI 0.8.1\n"
         "- Native ads replace banners: themed Medium/Small cards with the\n"

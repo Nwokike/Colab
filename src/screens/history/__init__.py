@@ -6,7 +6,7 @@ import os
 import flet as ft
 
 from components.brand_header import build_brand_header
-from components.native_ad import pooled_native_ad
+from components.native_ad import glass_native_ad
 from core import tokens
 from core.downloads import downloads_directory
 from core.notifications import show_notification
@@ -228,7 +228,7 @@ def HistoryScreen() -> ft.Control:
             # Banner at the TOP of the content (files/selector pattern) — the
             # owner flagged a banner parked at the very bottom as an
             # afterthought, and there must be exactly one on this screen.
-            pooled_native_ad("history-1", size="medium", page=page),
+            glass_native_ad("history-1", size="medium", page=page),
             ft.Container(
                 content=ft.Column(
                     controls=[

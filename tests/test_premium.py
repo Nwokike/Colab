@@ -557,3 +557,153 @@ def test_public_api_toggle_removed():
     )
     assert "Public API" not in advanced
     assert "Privacy" not in advanced
+
+
+# ── 2.4.1 glass-framed native ads ───────────────────────────────────────────
+
+
+def test_glass_native_ad_wraps_in_glass_card_with_glass_template(monkeypatch):
+    from components import native_ad
+    from core import tokens
+    from core.theme import AppColors, adaptive_glass_bg, adaptive_glass_border
+
+    built = _spy_native_ad(monkeypatch)
+    page = _FakePage(mobile=True)
+    state.is_premium = False
+
+    wrapper = native_ad.glass_native_ad("glass-slot", size="medium", page=page)
+
+    assert len(built) == 1
+    assert built[0]["template_style"].bgcolor == AppColors.LIGHT_GLASS_BG
+    assert wrapper.bgcolor == adaptive_glass_bg(page)
+    assert wrapper.border_radius == tokens.RADIUS_LG
+    assert wrapper.border is not None
+    assert wrapper.border.top.color == adaptive_glass_border(page)
+    assert wrapper.margin.left == tokens.SPACE_LG
+    assert wrapper.margin.top == tokens.SPACE_XS
+    assert wrapper.content is not None
+
+
+def test_glass_native_ad_returns_zero_without_empty_card(monkeypatch):
+    from components import native_ad
+
+    built = _spy_native_ad(monkeypatch)
+    page = _FakePage(mobile=True)
+    state.is_premium = True
+    hidden = native_ad.glass_native_ad("premium-slot", page=page)
+    assert built == []
+    assert hidden.width == 0 and hidden.height == 0
+    assert hidden.bgcolor is None
+    assert hidden.border is None
+    assert hidden.border_radius is None
+
+    state.is_premium = False
+    desktop = _FakePage(mobile=False)
+    hidden_desktop = native_ad.glass_native_ad("desktop-slot", page=desktop)
+    assert built == []
+    assert hidden_desktop.width == 0 and hidden_desktop.height == 0
+    assert hidden_desktop.bgcolor is None
+
+    # Build failure is cached as zero; the wrapper must still stay empty.
+    import flet_ads as fta
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("no ads")
+
+    monkeypatch.setattr(fta, "NativeAd", _boom)
+    native_ad.clear_native_ad_pool()
+    failed = native_ad.glass_native_ad("failed-slot", page=page)
+    again = native_ad.glass_native_ad("failed-slot", page=page)
+    for control in (failed, again):
+        assert control.width == 0 and control.height == 0
+        assert control.bgcolor is None and control.border is None
+
+
+def test_glass_native_ad_session_variant_matches_session_card(monkeypatch):
+    from components import native_ad
+    from core import tokens
+    from core.theme import adaptive_glass_bg, adaptive_glass_border
+
+    built = _spy_native_ad(monkeypatch)
+    page = _FakePage(mobile=True)
+    state.is_premium = False
+
+    wrapper = native_ad.glass_native_ad(
+        "sessions-1", size="medium", page=page, variant="session"
+    )
+
+    assert len(built) == 1
+    assert wrapper.border_radius == tokens.RADIUS_MD
+    assert wrapper.padding.left == tokens.SPACE_LG
+    assert wrapper.padding.top == tokens.SPACE_MD
+    assert wrapper.bgcolor == adaptive_glass_bg(page)
+    assert wrapper.border.top.color == adaptive_glass_border(page)
+    assert wrapper.margin.top == tokens.SPACE_MD
+    assert wrapper.margin.bottom == 0
+
+
+def test_glass_and_bare_pool_keys_are_separate_and_follow_theme(monkeypatch):
+    import flet as ft
+
+    from components import native_ad
+    from core.theme import AppColors
+
+    built = _spy_native_ad(monkeypatch)
+    page = _FakePage(mobile=True)
+    state.is_premium = False
+
+    bare = native_ad.pooled_native_ad("pool-slot", size="medium", page=page)
+    glass = native_ad.pooled_native_ad(
+        "pool-slot", size="medium", page=page, framed=True
+    )
+
+    assert len(built) == 2
+    assert built[0]["template_style"].bgcolor == AppColors.LIGHT_BG
+    assert built[1]["template_style"].bgcolor == AppColors.LIGHT_GLASS_BG
+    assert bare is native_ad.pooled_native_ad(
+        "pool-slot", size="medium", page=page
+    )
+    assert glass is native_ad.pooled_native_ad(
+        "pool-slot", size="medium", page=page, framed=True
+    )
+
+    # Theme change builds a fresh framed template with dark glass colors.
+    page.theme_mode = ft.ThemeMode.DARK
+    dark = native_ad.pooled_native_ad(
+        "pool-slot", size="medium", page=page, framed=True
+    )
+    assert len(built) == 3
+    assert built[2]["template_style"].bgcolor == AppColors.DARK_GLASS_BG
+    assert dark is not glass
+
+
+def test_glass_ad_placement_rules():
+    root = _HERE.parent / "src"
+
+    settings = (root / "screens/settings/__init__.py").read_text(encoding="utf-8")
+    assert settings.count("glass_native_ad(") == 3  # 3 SPONSOR slots
+    assert 'pooled_native_ad("settings' not in settings
+
+    home = (root / "screens/home/__init__.py").read_text(encoding="utf-8")
+    assert 'glass_native_ad("home-1"' in home
+    assert 'glass_native_ad("home-2"' in home
+
+    selector = (root / "screens/session_selector.py").read_text(encoding="utf-8")
+    assert 'glass_native_ad(' in selector
+    assert 'variant="session"' in selector
+
+    history = (root / "screens/history/__init__.py").read_text(encoding="utf-8")
+    assert 'glass_native_ad("history-1"' in history
+
+    for rel, slot in (
+        ("screens/files/__init__.py", '"files-1"'),
+        ("screens/session/script_view.py", '"script-1"'),
+        ("screens/session/terminal_panel.py", '"terminal-1"'),
+        ("screens/session/notebook_view.py", '"notebook-export-1"'),
+    ):
+        src = (root / rel).read_text(encoding="utf-8")
+        assert slot in src
+        assert "glass_native_ad" not in src
+
+    assistant = (root / "screens/assistant_view.py").read_text(encoding="utf-8")
+    assert "glass_native_ad" not in assistant

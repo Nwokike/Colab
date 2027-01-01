@@ -6,7 +6,7 @@ import logging
 
 import flet as ft
 
-from components.native_ad import pooled_native_ad
+from components.native_ad import glass_native_ad
 from core import tokens
 from screens.settings.about_section import build_about_section
 from screens.settings.account_section import build_account_section
@@ -90,17 +90,17 @@ def SettingsScreen() -> ft.Control:
     sections: tuple[tuple[str, object], ...] = (
         ("APPEARANCE", build_preferences_section),
         ("AUTHENTICATION", build_account_section),
-        ("SPONSOR", lambda page, state, services: pooled_native_ad("settings-top", size="medium", page=page)),
+        ("SPONSOR", lambda page, state, services: glass_native_ad("settings-top", size="medium", page=page)),
         ("ASSISTANT", build_ai_section),
         *([] if CHANNEL == "play" else [("PREMIUM", build_premium_section)]),
-        ("SPONSOR", lambda page, state, services: pooled_native_ad("settings-after-premium", size="small", page=page)),
+        ("SPONSOR", lambda page, state, services: glass_native_ad("settings-after-premium", size="small", page=page)),
         ("HARDWARE DEFAULTS", build_hardware_section),
         ("EXECUTION", build_execution_section),
         ("SESSION BEHAVIOR", build_behavior_section),
         ("ADVANCED", build_advanced_section),
         ("TROUBLESHOOTING & LOGS", build_logs_section),
         ("DATA & STORAGE", build_data_section),
-        ("SPONSOR", lambda page, state, services: pooled_native_ad("settings-about", size="medium", page=page)),
+        ("SPONSOR", lambda page, state, services: glass_native_ad("settings-about", size="medium", page=page)),
         ("ABOUT", build_about_section),
     )
 

@@ -2,8 +2,8 @@
 
 APP_NAME = "Colab Shell"
 APP_FULL_NAME = "Colab Shell: Notebook & TTY"
-APP_VERSION = "2.4.0"
-APP_BUILD_NUMBER = 16
+APP_VERSION = "2.4.1"
+APP_BUILD_NUMBER = 17
 UPDATE_CONFIG_URL = (
     "https://raw.githubusercontent.com/Nwokike/Colab/main/version.json"
 )
