@@ -163,6 +163,29 @@ class AppController:
 
         show_version_dialog(self.page)
 
+    def _on_connectivity_change(self, e):
+        """Track connectivity; re-check the update feed when coming back online."""
+        page = self.page
+        was_online = state.is_online
+        try:
+            types = getattr(e, "connectivity", None)
+            if types is None:
+                data = getattr(e, "data", None)
+                types = [data] if data is not None else None
+        except Exception:
+            types = None
+        if types is not None and (not types or ft.ConnectivityType.NONE in types):
+            state.is_online = False
+            state.connectivity_status = "offline"
+            if state.auth_status == "unavailable":
+                state.auth_status = "unknown"
+        else:
+            state.connectivity_status = "checking"
+            page.run_task(self._bootstrap_state)
+            if not was_online:
+                page.run_task(self.check_for_updates)
+        page.update()
+
     async def init(self):
         """Bootstrap services, restore preferences, and render the application."""
         page = self.page
@@ -254,25 +277,7 @@ class AppController:
             page.services.append(storage_paths)
         page.storage_paths = storage_paths
 
-        def _on_connectivity_change(e):
-            try:
-                types = getattr(e, "connectivity", None)
-                if types is None:
-                    data = getattr(e, "data", None)
-                    types = [data] if data is not None else None
-            except Exception:
-                types = None
-            if types is not None and (not types or ft.ConnectivityType.NONE in types):
-                state.is_online = False
-                state.connectivity_status = "offline"
-                if state.auth_status == "unavailable":
-                    state.auth_status = "unknown"
-            else:
-                state.connectivity_status = "checking"
-                page.run_task(self._bootstrap_state)
-            page.update()
-
-        connectivity.on_change = _on_connectivity_change
+        connectivity.on_change = self._on_connectivity_change
 
         self.storage = StorageService(page)
         self.ad_service = AdService(page)
@@ -986,6 +991,8 @@ class AppController:
                 ft.AppLifecycleState.SHOW,
             ):
                 return
+
+            self.page.run_task(self.check_for_updates)
 
             if hasattr(self, "router_watchdog") and self.router_watchdog:
                 self.router_watchdog.set_background(False)
