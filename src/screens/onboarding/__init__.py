@@ -20,13 +20,6 @@ logger = logging.getLogger("OnboardingScreen")
 TOTAL_SLIDES = 3
 
 
-async def open_manual_auth_url(services) -> str:
-    """Generate and launch the manual paste-code OAuth URL."""
-    auth_url = await services.colab.get_auth_url()
-    await ft.UrlLauncher().launch_url(auth_url)
-    return auth_url
-
-
 @ft.component
 def OnboardingScreen() -> ft.Control:
     """Build the onboarding presentation with Google Sign-In."""
@@ -45,11 +38,11 @@ def OnboardingScreen() -> ft.Control:
     is_submitting_ref = ft.use_ref(False)
 
     try:
-        from services.colab.auth import browser_auth_available
+        from services.colab.auth import desktop_webauth_available
 
-        browser_auth = browser_auth_available(page)
+        webauth_available = desktop_webauth_available(page)
     except Exception:
-        browser_auth = False
+        webauth_available = False
 
     # ── Auth handlers ─────────────────────────────────────────────────────────
     async def _apply_auth_result(result: dict) -> bool:
@@ -78,49 +71,37 @@ def OnboardingScreen() -> ft.Control:
         set_auth_status_color(AppColors.ERROR)
         return False
 
-    async def _start_manual_auth(error_message: str | None = None):
-        """Open the manual OAuth URL and reveal the paste-code field."""
-        try:
-            await open_manual_auth_url(services)
-            set_show_verify(True)
-            if error_message:
-                set_auth_status(
-                    f"{error_message} Browser opened for manual sign-in — paste the code below."
-                )
-                set_auth_status_color(AppColors.WARNING)
-            else:
-                set_auth_status("")
-        except Exception as ex:
-            logger.error("OAuth URL generation failed: %s", ex)
-            set_auth_status(f"Error: {ex}")
-            set_auth_status_color(AppColors.ERROR)
-        finally:
-            set_is_loading_auth(False)
-
     async def _start_auth(e=None):
         if not services.colab:
             return
         set_is_loading_auth(True)
         set_auth_status("")
 
-        if browser_auth:
+        if webauth_available:
             set_auth_status("Opening your browser…")
             set_auth_status_color(ft.Colors.ON_SURFACE_VARIANT)
             try:
-                result = await services.colab.authenticate_browser(page)
+                result = await services.colab.authenticate_webauth(page)
             except Exception as ex:
-                logger.error("Browser sign-in failed: %s", ex)
+                logger.error("WebAuth sign-in failed: %s", ex)
                 result = {"success": False, "email": "", "error": str(ex)}
             ok = await _apply_auth_result(result)
-            if ok:
-                set_is_loading_auth(False)
-            else:
-                await _start_manual_auth(
-                    result.get("error") or "Automatic sign-in didn't finish."
-                )
+            set_is_loading_auth(False)
+            if not ok:
+                # Offer the manual copy-paste flow as a fallback.
+                set_show_verify(True)
             return
 
-        await _start_manual_auth()
+        try:
+            auth_url = await services.colab.get_auth_url()
+            await ft.UrlLauncher().launch_url(auth_url)
+            set_show_verify(True)
+            set_is_loading_auth(False)
+        except Exception as ex:
+            logger.error("OAuth URL generation failed: %s", ex)
+            set_auth_status(f"Error: {ex}")
+            set_auth_status_color(AppColors.ERROR)
+            set_is_loading_auth(False)
 
     async def _submit_code(e=None):
         if is_submitting_ref.current:
@@ -205,7 +186,7 @@ def OnboardingScreen() -> ft.Control:
                 is_loading_auth=is_loading_auth,
                 on_start_auth=lambda e: page.run_task(_start_auth, e),
                 on_submit_code=lambda e: page.run_task(_submit_code, e),
-                webauth_available=browser_auth,
+                webauth_available=webauth_available,
             )
 
     # ── Page indicator dots ───────────────────────────────────────────────────
