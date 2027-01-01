@@ -98,7 +98,7 @@ def build_about_section(page: ft.Page, state, services) -> ft.Column:
     more_apps_subtitle = (
         "All our apps on Google Play"
         if store_device
-        else "Sherlock, DDGS, ColabShell and more"
+        else "Proot-Distro, KTV Player, Sherlock and DDGS"
     )
 
     async def _launch(url: str):
