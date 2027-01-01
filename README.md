@@ -32,7 +32,7 @@
 ## Platform Notes
 
 - **Linux desktop:** Flet 1.2's full desktop client needs `libwebkit2gtk-4.1-0` (Ubuntu 22.04+/Debian 12+). Building locally also needs the Flutter Linux toolchain (clang, cmake, ninja, GTK 3 and GStreamer dev packages).
-- **Windows:** the installer is built with Inno Setup. When the repository secrets `WINDOWS_CERTIFICATE_BASE64` and `WINDOWS_CERTIFICATE_PASSWORD` are configured, CI Authenticode-signs both the app executable and the installer with SHA-256 and a timestamped signature to avoid SmartScreen warnings.
+- **Windows:** the installer is built with Inno Setup.
 - **Android builds:** Flet 1.2 requires JDK 21 for `flet build apk` / `aab`; CI installs Temurin 21.
 
 ---

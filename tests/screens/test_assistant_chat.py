@@ -1183,7 +1183,7 @@ def _final_turn(text: str) -> dict:
     return turn
 
 
-def test_inline_ads_every_two_completed_replies_between_turns(tmp_path, monkeypatch):
+def test_inline_ads_after_every_completed_reply_including_newest(tmp_path, monkeypatch):
     import flet as ft
 
     calls = []
@@ -1211,15 +1211,19 @@ def test_inline_ads_every_two_completed_replies_between_turns(tmp_path, monkeypa
     assert [(prefix, index) for prefix, index, _ in calls] == [
         ("assistant-ads", 0),
         ("assistant-ads", 1),
+        ("assistant-ads", 2),
+        ("assistant-ads", 3),
     ]
     assert calls[0][2] is session.page
     controls = session._list.controls
-    assert len(controls) == 11
-    assert controls[4].value == "AD-0"
-    assert controls[9].value == "AD-1"
+    assert len(controls) == 13
+    assert controls[2].value == "AD-0"
+    assert controls[5].value == "AD-1"
+    assert controls[8].value == "AD-2"
+    assert controls[11].value == "AD-3"
 
 
-def test_inline_ads_skip_partial_and_trailing_reply(tmp_path, monkeypatch):
+def test_inline_ads_skip_partial_and_include_trailing_reply(tmp_path, monkeypatch):
     import flet as ft
 
     calls = []
@@ -1241,13 +1245,14 @@ def test_inline_ads_skip_partial_and_trailing_reply(tmp_path, monkeypatch):
     ]
 
     session._render()
-    assert calls == []
+    assert calls == [("assistant-ads", 0)], "partial reply gets no ad"
 
+    calls.clear()
     partial["partial"] = False
     session._render()
-    assert calls == [("assistant-ads", 0)]
+    assert calls == [("assistant-ads", 0), ("assistant-ads", 1)]
 
-    # The final assistant turn is never followed by an ad.
+    # The final assistant turn also gets its ad immediately.
     calls.clear()
     session._turns[:] = [
         {"role": "user", "text": "q1"},
@@ -1256,4 +1261,5 @@ def test_inline_ads_skip_partial_and_trailing_reply(tmp_path, monkeypatch):
         _final_turn("a2"),
     ]
     session._render()
-    assert calls == []
+    assert calls == [("assistant-ads", 0), ("assistant-ads", 1)]
+    assert session._list.controls[-1].value == "AD-1"

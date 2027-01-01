@@ -1212,24 +1212,21 @@ class ChatSession:
         controls: list[ft.Control] = []
         if not self._turns:
             controls.append(self._welcome())
-        assistant_replies = 0
         ad_index = 0
-        last_turn_index = len(self._turns) - 1
-        for index, turn in enumerate(self._turns):
+        for turn in self._turns:
             if turn.get("role") == "user":
                 controls.append(self._render_user(turn))
                 continue
             controls.append(self._render_assistant(turn))
             if turn.get("partial"):
                 continue
-            assistant_replies += 1
-            if assistant_replies % 2 == 0 and index != last_turn_index:
-                controls.append(
-                    alternating_native_ad(
-                        "assistant-ads", ad_index, page=self.page
-                    )
+            # One ad after every completed AI reply, including the newest.
+            controls.append(
+                alternating_native_ad(
+                    "assistant-ads", ad_index, page=self.page
                 )
-                ad_index += 1
+            )
+            ad_index += 1
         self._list.controls = controls
         try:
             self._list.update()
