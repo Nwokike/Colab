@@ -1,9 +1,9 @@
 {
-  "build_number": 16,
-  "version": "2.4.0",
+  "build_number": 17,
+  "version": "2.4.1",
   "type": "update",
-  "title": "Happy New Year! Colab Shell 2.4.0",
-  "release_notes": "Happy New Year! Thank you for using Colab Shell — wishing you a bright year ahead.\n\n• Flet 1.2.3 and Google Colab CLI 0.8.1 across the app\n• Native ads replace banners: themed Medium and Small cards with a brand-orange button and no glass wrappers; Settings has three slots, while Assistant chat and Notebook interleave alternating ads; premium and desktop stay ad-free\n• Rewarded ads: wallet credits are granted only after the ad reward event; downloads and export use the interstitial gate and still run when no ad is available\n• Desktop sign-in opens the browser and completes automatically via loopback WebAuth; Android keeps the paste-code flow\n• Auth GCP reuses the signed-in account through Colab ephemeral auth, with the gcloud copy-code flow as fallback\n• Drive mount Cancel truly cancels, and the authorization dialog closes automatically once credential propagation finishes\n• Better session allocation and Drive propagation errors from Google Colab CLI 0.8.1; CLI settings stay in app storage on Android\n• Builds: Flet 1.2 JDK 21 / Linux WebKit requirements and optional Windows Authenticode signing hooks",
+  "title": "Happy New Year! Colab Shell 2.4.1",
+  "release_notes": "Happy New Year! Thank you for using Colab Shell — wishing you a bright year ahead.\n\n• Native ads now match the screen: glass-card ads in Settings, Home, Session selector and History; ads stay bare in chat, notebook, terminal, script and Files\n• Assistant chat shows an inline ad after every completed reply\n• Settings → About lists Proot-Distro, KTV Player, Sherlock and DDGS\n• Updates check on app open, resume and reconnect",
   "mandatory": false,
   "github_url": "https://github.com/Nwokike/Colab/releases/latest",
   "playstore_url": "https://play.google.com/store/apps/details?id=ng.kiri.collabshell"
